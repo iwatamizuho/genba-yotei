@@ -96,25 +96,10 @@
     ];
   }
   function editEntry(m, d) {
-    const cur = val(m.id, d);
-    const until = h("select", {}, Array.from({ length: 31 }, (_, i) => h("option", { value: add(d, i) }, i ? `${mdw(add(d, i))}まで（${i + 1}日間）` : "この日だけ")));
-    const skip = h("input", { type: "checkbox" }), free = h("input", { type: "text", maxlength: 20, placeholder: "例：神戸" });
-    const put = async v => {
-      const ds = []; for (let x = d; x <= until.value; x = add(x, 1)) if (!skip.checked || wd(x) % 6) ds.push(x);
-      if (!ds.length) return toast("土日だけの期間です。入れる日がありません");
-      close();
-      let before;
-      try { before = (await Store.load(d, until.value)).entries.filter(e => e.member_id === m.id && ds.includes(e.date)); }
-      catch (e) { fail(e); return toast("保存できませんでした。電波を確認してください"); }
-      const write = (value) => value ? Store.put("entries", ds.map(date => ({ member_id: m.id, date, value }))) : Store.del("entries", { member_id: [m.id], date: ds });
-      const undo = () => save(async () => {
-        const gone = ds.filter(x => !before.some(e => e.date === x));
-        if (before.length) await Store.put("entries", before);
-        if (gone.length) await Store.del("entries", { member_id: [m.id], date: gone });
-      }, "元に戻しました");
-      save(() => write(v), `${m.name} ${md(d)}${ds.length > 1 ? `から${ds.length}日分` : ""}を${v ? `「${v}」にしました` : "空にしました"}`, undo);
-    };
-    open(h("h2", {}, `${m.name}　${mdw(d)}`), field("いつまで", until), h("label", { class: "c" }, skip, "土日はとばす"),
+    const cur = val(m.id, d), free = h("input", { type: "text", maxlength: 20, placeholder: "例：神戸" });
+    const write = v => v ? Store.put("entries", [{ member_id: m.id, date: d, value: v }]) : Store.del("entries", { member_id: [m.id], date: [d] });
+    const put = v => { close(); save(() => write(v), `${m.name} ${md(d)}を${v ? `「${v}」にしました` : "空にしました"}`, () => save(() => write(cur), "元に戻しました")); };
+    open(h("h2", {}, `${m.name}　${mdw(d)}`),
       h("div", { class: "places" }, places().map(p => btn(p.label, () => put(p.label), p.label === cur ? "on" : null, { style: paint(p.label) }))),
       field("リストにない行き先", free),
       h("div", { class: "acts" }, btn("空にする", () => put(""), "danger"), btn("閉じる", close), btn("入力した行き先にする", () => { const v = free.value.trim(); v ? put(v) : free.focus(); }, "main")));

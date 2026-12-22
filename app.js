@@ -108,32 +108,33 @@
     const write = v => v ? Store.put("entries", [{ member_id: m.id, date: d, value: v }]) : Store.del("entries", { member_id: [m.id], date: [d] });
     const put = v => { close(); save(() => write(v), `${m.name} ${md(d)}を${v ? `「${v}」にしました` : "空にしました"}`, () => save(() => write(cur), "元に戻しました")); };
     const order = places().map(p => p.label), rank = v => order.includes(v) ? order.indexOf(v) : 999, box = h("div", {}), err = h("p", { class: "err", role: "alert" });
-    let two = !listed(cur) && pair(cur)?.length === 2, picked = two ? pair(cur) : [];
-    // 押した順に関係なく同じ名前にそろえる。リストに「A・B」があればその名前を使う
-    const join = l => { const [a, b] = [...l].sort((x, y) => rank(x) - rank(y) || x.localeCompare(y, "ja")); return listed(`${b}・${a}`) ? `${b}・${a}` : `${a}・${b}`; };
+    let picked = [];
+    // 押した順に関係なく同じ名前にそろえる
+    const join = l => [...l].sort((x, y) => rank(x) - rank(y) || x.localeCompare(y, "ja")).join("・");
+    // 押した現場と、入力欄の現場を合わせたもの
+    const chosen = () => { const v = free.value.trim(); return v && !picked.includes(v) ? [...picked, v] : picked; };
+    const ok = btn("決定", () => {
+      const l = chosen();
+      err.textContent = !l.length ? "行き先を押すか、入力してください" : l.length > 2 || (l.length === 2 && picked.length === 1 && l[1].includes("・")) ? "選べるのは2つまでです" : l.length === 2 && l.includes("休み") ? "「休み」は現場と一緒に選べません" : "";
+      if (!err.textContent) put(l.length === 1 ? l[0] : join(l));
+    }, "main");
+    const label = () => { const l = chosen(); err.textContent = ""; ok.textContent = l.length && l.length < 3 ? `「${join(l)}」に決定` : "決定"; };
     const pick = v => {
+      if (v === "休み") return put(v);
+      if (!picked.includes(v) && chosen().length > 1) { err.textContent = "選べるのは2つまでです。変えるときは、選んだものをもう一度押すと外れます"; return; }
       picked = picked.includes(v) ? picked.filter(x => x !== v) : [...picked, v];
-      picked.length === 2 ? put(join(picked)) : draw();
+      draw();
     };
-    const addFree = () => {
-      const v = free.value.trim();
-      if (!v) return free.focus();
-      if (!two) return put(v);
-      err.textContent = v.includes("・") ? "現場は1つずつ入れてください" : v === "休み" ? "2現場の日に「休み」は入れられません" : picked.includes(v) ? "その現場はもう選んでいます" : picked.length > 1 ? "先に、外す現場を押してください" : "";
-      if (!err.textContent) { free.value = ""; pick(v); }
+    free.addEventListener("input", label);
+    const draw = () => {
+      box.replaceChildren(...places().map(p => { const on = picked.includes(p.label); return btn(p.label, () => pick(p.label), on ? "on" : null, { style: paint(p.label), "aria-pressed": String(on) }); }));
+      label();
     };
-    const mode = (on, t) => btn(t, () => { two = on; picked = []; err.textContent = ""; draw(); }, on === two ? "main" : null, { "aria-pressed": String(on === two) });
-    const draw = () => box.replaceChildren(...[
-      h("div", { class: "row" }, mode(false, "1現場"), mode(true, "2現場")),
-      two && h("p", { class: "muted", role: "status" }, picked.length === 1 ? `「${picked[0]}」と、もう1つ選んでください` : picked.length ? "変えるときは、外す現場を押してください" : "行く現場を2つ選んでください"),
-      h("div", { class: "places" }, places().filter(p => !two || (p.label !== "休み" && !pair(p.label))).map(p => {
-        const on = two ? picked.includes(p.label) : p.label === cur;
-        return btn(p.label, () => two ? pick(p.label) : put(p.label), on ? "on" : null, { style: paint(p.label), "aria-pressed": String(on) });
-      }), two && picked.filter(v => !order.includes(v)).map(v => btn(v, () => pick(v), "on", { style: paint(v), "aria-pressed": "true" }))),
-      field(two ? "リストにない現場" : "リストにない行き先", free), err,
-      h("div", { class: "acts" }, btn("空にする", () => put(""), "danger"), btn("閉じる", close), btn(two ? "入力した現場を選ぶ" : "入力した行き先にする", addFree, "main"))].filter(Boolean));
+    box.className = "places";
     draw();
-    open(h("h2", {}, `${m.name}　${mdw(d)}`), box);
+    open(h("h2", {}, `${m.name}　${mdw(d)}`), h("p", { class: "muted" }, `${cur ? `今は「${cur}」です。` : ""}行き先を押して「決定」。2か所行く日は2つ押してください（休みは押すだけ）。`), box,
+      field("リストにない行き先", free), err,
+      h("div", { class: "acts" }, btn("空にする", () => put(""), "danger"), btn("閉じる", close), ok));
   }
   function editEvent(d) {
     const old = data.events.find(e => e.date === d)?.text || "", t = h("input", { type: "text", maxlength: 30, value: old, placeholder: "例：会議" });

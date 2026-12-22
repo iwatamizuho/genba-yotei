@@ -151,8 +151,7 @@
   // 選択ボタン。選んであるものをもう一度押すと未入力に戻る。
   const picks = (name, opts, cur, set) => h("div", { class: "picks", role: "group", "aria-label": name }, opts.map(o =>
     btn(o, () => set(o === cur ? "" : o), o === cur ? COLOR[o] : null, { "aria-pressed": String(o === cur), "aria-label": `${name} ${o}` })));
-  const tally = (opts, get, who = members()) => {
-    const l = who.map(get);
+  const tally = (opts, l) => {
     return h("div", { class: "row tally" }, [...opts.map(o => [o, l.filter(v => v === o).length]), ["未入力", l.filter(v => !v).length]].map(([t, n]) => h("span", {}, `${t} `, h("b", {}, String(n)))));
   };
   function attView() {
@@ -166,10 +165,30 @@
       const old = get(m), w = x => x ? Store.put("attendance", [{ member_id: m.id, date: on, status: x }]) : Store.del("attendance", { member_id: [m.id], date: [on] });
       save(() => w(v), `${m.name} ${md(on)}を${v ? `「${v}」にしました` : "未入力に戻しました"}`, () => save(() => w(old), "元に戻しました"));
     };
+    // 「その他」に入れた人は、二重に数えないよう現場の一覧から外す
+    const ex = [...data.extras].sort((a, b) => a.name.localeCompare(b.name, "ja")), moved = m => ex.some(e => e.name === m.name);
+    const gs = groups(day).map(([v, ms]) => [v, ms.filter(m => !moved(m))]).filter(([, ms]) => ms.length), here = members().filter(m => !moved(m));
+    const setEx = (e, v) => save(() => Store.put("extras", [{ ...e, status: v }]), `${e.name} ${md(on)}を${v ? `「${v}」にしました` : "未入力に戻しました"}`, () => save(() => Store.put("extras", [e]), "元に戻しました"));
     return [h("div", { class: "bar" }, btn("◀ 前日", () => mv(add(day, -1))), h("span", { class: "period" }, `${mdw(day)}${day === today() ? " 今日" : ""}`), btn("翌日 ▶", () => mv(add(day, 1)))),
-      h("div", { class: "wrap" }, h("section", { class: "card" }, h("h2", {}, "全体"), tally(OPT, get)),
-        groups(day).map(([v, ms]) => h("section", { class: "card" }, h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "予定なし"}　${ms.length}件`), tally(OPT, get, ms),
-          ms.map(m => h("div", { class: "row att" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), x => set(m, x)))))))];
+      h("div", { class: "wrap" }, h("section", { class: "card" }, h("h2", {}, "全体"), tally(OPT, [...here.map(get), ...ex.map(e => e.status)])),
+        gs.map(([v, ms]) => h("section", { class: "card" }, h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "予定なし"}　${ms.length}件`), tally(OPT, ms.map(get)),
+          ms.map(m => h("div", { class: "row att" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), x => set(m, x)))))),
+        h("section", { class: "card" }, h("h3", { style: { background: "#eceff3" } }, `その他　${ex.length}件`), h("div", { class: "row muted" }, "予定が変わった人や、一覧にない人の名前を入れられます。"), ex.length > 0 && tally(OPT, ex.map(e => e.status)),
+          ex.map(e => h("div", { class: "row att" }, h("span", { class: "t" }, h("b", {}, e.name), e.place && h("span", { class: "muted" }, `　${e.place}`)), picks(e.name, OPT, e.status, v => setEx(e, v)), btn("直す", () => editExtra(e)))),
+          h("div", { class: "row" }, btn("＋ 名前を入れる", () => editExtra(), "main"))))];
+  }
+  function editExtra(e) {
+    const on = e?.date || day, t = h("input", { type: "text", maxlength: 40, value: e?.name || "", list: "names", placeholder: "名前を入力", autocomplete: "off" }),
+      pl = h("input", { type: "text", maxlength: 40, value: e?.place || "", list: "sites", placeholder: "例：現場の名前", autocomplete: "off" }), err = h("p", { class: "err", role: "alert" });
+    open(h("h2", {}, `その他　${mdw(on)}`), field("名前", t), field("行った現場（なくてもよい）", pl), h("datalist", { id: "names" }, members().map(m => h("option", { value: m.name }))),
+      h("datalist", { id: "sites" }, places().filter(p => p.label !== "休み").map(p => h("option", { value: p.label }))), err,
+      h("div", { class: "acts" }, e && btn("消す", () => { close(); save(() => Store.del("extras", { id: [e.id] }), `${e.name}を「その他」から消しました`, () => save(() => Store.put("extras", [e]), "元に戻しました")); }, "danger"), btn("閉じる", close),
+        btn("保存", () => {
+          const name = t.value.trim();
+          if (!name) { err.textContent = "名前を入れてください"; return; }
+          if (data.extras.some(x => x.name === name && x.id !== e?.id)) { err.textContent = "この日の「その他」に、同じ名前がもうあります"; return; }
+          close(); save(() => Store.put("extras", [{ id: e?.id || uid(), date: on, name, place: pl.value.trim(), status: e ? e.status : "出勤" }]), e ? "保存しました" : `${name}を「出勤」で入れました`);
+        }, "main")));
   }
   function meetView() {
     const OPT = ["出席", "欠席"], l = [...data.meetings].sort((a, b) => a.date.localeCompare(b.date)), t0 = today();
@@ -179,7 +198,7 @@
         const old = get(m), w = a => a ? Store.put("rsvps", [{ meeting_id: x.id, member_id: m.id, answer: a }]) : Store.del("rsvps", { meeting_id: [x.id], member_id: [m.id] });
         save(() => w(v), `${m.name}を${v ? `「${v}」にしました` : "未入力に戻しました"}`, () => save(() => w(old), "元に戻しました"));
       };
-      return h("section", { class: "card" }, h("h2", {}, `${mdw(x.date)}　${x.title}`), x.memo && h("div", { class: "row" }, h("span", { class: "t" }, x.memo)), tally(OPT, get),
+      return h("section", { class: "card" }, h("h2", {}, `${mdw(x.date)}　${x.title}`), x.memo && h("div", { class: "row" }, h("span", { class: "t" }, x.memo)), tally(OPT, members().map(get)),
         h("div", { class: "row" }, btn(open ? "閉じる" : "返事を見る・入れる", () => { openMeet = open ? null : x.id; render(); }, open ? null : "main", { "aria-expanded": String(open) }), btn("行事を直す", () => editMeet(x))),
         open && members().map(m => h("div", { class: "row att" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), v => set(m, v)))));
     };

@@ -2,7 +2,7 @@
 (() => {
   const cfg = window.YOTEI_CONFIG || {};
   const PK = { members: ["id"], places: ["label"], entries: ["member_id", "date"], events: ["date"], notes: ["id"],
-    attendance: ["member_id", "date"], meetings: ["id"], rsvps: ["meeting_id", "member_id"] };
+    attendance: ["member_id", "date"], meetings: ["id"], rsvps: ["meeting_id", "member_id"], extras: ["id"] };
   const inRange = (r, a, b) => r.date >= a && r.date <= b;
 
   // --- お試しモード ---
@@ -21,7 +21,7 @@
     // 出欠：その日の出勤と、since 以降の行事・返事
     async loadAtt(day, since) {
       const d = this.read(), meetings = d.meetings.filter(m => m.date >= since);
-      return { attendance: d.attendance.filter(r => r.date === day), meetings, rsvps: d.rsvps.filter(r => meetings.some(m => m.id === r.meeting_id)) };
+      return { attendance: d.attendance.filter(r => r.date === day), extras: d.extras.filter(r => r.date === day), meetings, rsvps: d.rsvps.filter(r => meetings.some(m => m.id === r.meeting_id)) };
     },
     async put(t, rows) {
       const d = this.read(), key = r => JSON.stringify(PK[t].map(k => r[k]));
@@ -77,9 +77,9 @@
     },
     async loadAtt(day, since) {
       const g = p => api(p).then(r => r.json());
-      const [attendance, meetings] = await Promise.all([g(`attendance?select=member_id,date,status&date=eq.${day}`), g(`meetings?select=id,title,date,memo&date=gte.${since}`)]);
+      const [attendance, extras, meetings] = await Promise.all([g(`attendance?select=member_id,date,status&date=eq.${day}`), g(`extras?select=id,date,name,place,status&date=eq.${day}`), g(`meetings?select=id,title,date,memo&date=gte.${since}`)]);
       const rsvps = meetings.length ? await g(`rsvps?select=meeting_id,member_id,answer&meeting_id=in.(${meetings.map(m => encodeURIComponent(`"${m.id}"`)).join(",")})`) : [];
-      return { attendance, meetings, rsvps };
+      return { attendance, extras, meetings, rsvps };
     },
     put: (t, rows) => api(`${t}?on_conflict=${PK[t].join(",")}`, { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows) }),
     del(t, where) {

@@ -57,8 +57,8 @@
     try {
       const sum = tab === "att" && attMode === "sum", m = sumAll ? "all" : month;
       const log = tab === "set" && setMode === "log";
-      const [base, att, rep, logs] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}, sum ? (m === "all" ? Store.loadReport("2000-01-01", "2999-12-31") : Store.loadReport(`${m}-01`, monthEnd(m))) : null, log ? Store.loadLogs(logN) : null]);
-      const d = { ...base, ...att, ...(rep && { rep: { month: m, ...rep } }), log: logs };
+      const [base, att, rep, logs, sites] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}, sum ? (m === "all" ? Store.loadReport("2000-01-01", "2999-12-31") : Store.loadReport(`${m}-01`, monthEnd(m))) : null, log ? Store.loadLogs(logN) : null, tab === "sites" ? Store.loadSites() : null]);
+      const d = { ...base, ...att, ...(rep && { rep: { month: m, ...rep } }), log: logs, sites };
       if (my !== seq) return;
       const changed = JSON.stringify(d) !== JSON.stringify(data);
       const err = $("status").textContent.startsWith("⚠");
@@ -79,10 +79,10 @@
   dlg.addEventListener("click", e => { if (e.target === dlg) close(); });
   function go(t) { tab = t; main.replaceChildren(); load(); }
   function render() {
-    $("tabs").replaceChildren(...[["grid", "予定表"], ["day", "今日"], ["att", "出欠"], ["notes", "連絡"], ["set", "設定"]].map(([k, t]) =>
+    $("tabs").replaceChildren(...[["grid", "予定表"], ["day", "今日"], ["att", "出欠"], ["notes", "連絡"], ["sites", "現場一覧"], ["set", "設定"]].map(([k, t]) =>
       btn(t, () => { if (k === "day" || k === "att") day = today(); go(k); }, null, { "aria-current": k === tab ? "page" : null })));
     const w = main.querySelector(".gridwrap"), pos = w && [w.scrollLeft, w.scrollTop], top = main.scrollTop;
-    main.replaceChildren(...{ day: dayView, grid: gridView, att: attView, notes: notesView, set: setView }[tab]());
+    main.replaceChildren(...{ day: dayView, grid: gridView, att: attView, notes: notesView, sites: sitesView, set: setView }[tab]());
     const n = main.querySelector(".gridwrap"); if (n && pos) [n.scrollLeft, n.scrollTop] = pos;
     main.scrollTop = top;
   }
@@ -320,6 +320,39 @@
   }
 
   // --- 設定 ---
+  // --- 現場一覧（住所・地図・担当者） ---
+  function sitesView() {
+    if (!data.sites) return [h("div", { class: "wrap" }, h("p", { class: "muted" }, "読み込んでいます…"))];
+    const order = places().map(p => p.label), rank = v => order.includes(v) ? order.indexOf(v) : 999;
+    const l = [...data.sites].sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name, "ja")), rest = order.filter(v => v !== "休み" && !pair(v) && !l.some(s => s.name === v));
+    const link = (t, href, more) => h("a", { class: "btn", href, ...more }, t), out = { target: "_blank", rel: "noopener noreferrer" };
+    const line = (t, v, act) => (v || act) && h("div", { class: "row" }, h("span", { class: "muted lb" }, t), h("span", { class: "t pre" }, v), act);
+    return [h("div", { class: "wrap" },
+      l.map(s => {
+        const map = /^https?:\/\//.test(s.map_url) ? s.map_url : s.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address)}` : "", tel = s.phone.normalize("NFKC").replace(/[^\d+]/g, "");
+        return h("section", { class: "card" }, h("h3", { style: order.includes(s.name) ? paint(s.name) : { background: "#eceff3" } }, s.name),
+          line("住所", s.address, map && link("地図を開く", map, out)), line("担当者", s.contact), line("電話", s.phone, tel && link("電話する", `tel:${tel}`)), line("メモ", s.memo),
+          h("div", { class: "row" }, btn("修正", () => editSite(s), null, { "aria-label": `${s.name}を修正` })));
+      }),
+      rest.length > 0 && h("section", { class: "card" }, h("h2", {}, "まだ入れていない現場"), h("div", { class: "row muted" }, "押すと、住所や担当者を入れられます"), h("div", { class: "in" }, rest.map(v => btn(v, () => editSite(null, v), "name", { style: paint(v) })))),
+      btn("＋ ほかの現場を追加", () => editSite(null, ""), "main"))];
+  }
+  function editSite(s, name) {
+    const inp = (k, max, ph, type = "text") => h("input", { type, maxlength: max, value: s?.[k] || "", placeholder: ph, autocomplete: "off" });
+    const n = inp("name", 40, "例：神戸"), ad = inp("address", 200, "例：大阪市〇〇区〇〇1-2-3"), mp = inp("map_url", 1000, "https://…", "url"), ct = inp("contact", 100, "例：〇〇設備　田中さん"), ph = inp("phone", 40, "例：06-0000-0000", "tel");
+    const memo = h("textarea", { maxlength: 2000, rows: 5, placeholder: "例：入口は裏側、駐車場は2台まで" }), err = h("p", { class: "err", role: "alert" });
+    if (!s) n.value = name;
+    memo.value = s?.memo || "";
+    open(h("h2", {}, s ? "現場を修正" : "現場を追加"), field("現場名", n), field("住所（入れると地図が開けます）", ad), field("担当者", ct), field("電話", ph), field("メモ（何でも貼り付けられます）", memo), field("地図のリンク（なくてもよい）", mp), err,
+      h("div", { class: "acts" }, s && btn("削除", () => { close(); save(() => Store.del("sites", { id: [s.id] }), `${s.name}を現場一覧から消しました`, () => save(() => Store.put("sites", [s]), "元に戻しました")); }, "danger"), btn("閉じる", close),
+        btn("保存", () => {
+          const r = { id: s?.id || uid(), name: n.value.trim(), address: ad.value.trim(), map_url: mp.value.trim(), contact: ct.value.trim(), phone: ph.value.trim(), memo: memo.value.trim() };
+          err.textContent = !r.name ? "現場名を入れてください" : data.sites.some(x => x.name === r.name && x.id !== r.id) ? "同じ名前の現場がもうあります" : r.map_url && !/^https?:\/\//.test(r.map_url) ? "地図のリンクは https:// で始まるものを入れてください" : "";
+          if (err.textContent) return;
+          close(); save(() => Store.put("sites", [r]), `${r.name}を保存しました`, s && (() => save(() => Store.put("sites", [s]), "元に戻しました")));
+        }, "main")));
+  }
+
   // --- 編集の記録 ---
   // 1件の変更を [何を, どう変えたか] の言葉にする
   function describe({ tbl, before: b, after: a }, meetings) {
@@ -334,6 +367,10 @@
       case "meetings": return ["行事の参加", to(x => `${md(x.date)} ${x.title}${x.memo ? `（${x.memo}）` : ""}`, "なし")];
       case "rsvps": return [`${who}　「${title(r.meeting_id)}」への返事`, to(x => x.answer, "未入力")];
       case "members": return [`名前「${r.name}」`, !b ? "追加" : !a ? "削除" : b.name !== a.name ? `${b.name} → ${a.name}` : b.active !== a.active ? (a.active ? "表に戻した" : "表から外した") : order ? "並び順を変えた" : "変更"];
+      case "sites": {
+        const F = { name: "現場名", address: "住所", map_url: "地図", contact: "担当者", phone: "電話", memo: "メモ" }, ch = b && a ? Object.keys(F).filter(k => a[k] !== b[k]) : [];
+        return [`現場一覧「${r.name}」`, !b ? "追加" : !a ? "削除" : ch.map(k => k === "map_url" || k === "memo" ? `${F[k]}を変えた` : `${F[k]}：${b[k] || "空き"} → ${a[k] || "空き"}`).join("、")];
+      }
       case "places": return [`行き先「${r.label}」`, !b ? "追加" : !a ? "リストから外した" : order ? "並び順を変えた" : "色・メモを変えた"];
       default: return [tbl, "変更"];
     }

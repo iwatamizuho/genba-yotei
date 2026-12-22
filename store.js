@@ -2,7 +2,7 @@
 (() => {
   const cfg = window.YOTEI_CONFIG || {};
   const PK = { members: ["id"], places: ["label"], entries: ["member_id", "date"], events: ["date"], notes: ["id"],
-    attendance: ["member_id", "date"], meetings: ["id"], rsvps: ["meeting_id", "member_id"], extras: ["id"] };
+    attendance: ["member_id", "date"], meetings: ["id"], rsvps: ["meeting_id", "member_id"], extras: ["id"], sites: ["id"] };
   const inRange = (r, a, b) => r.date >= a && r.date <= b;
 
   // --- お試しモード ---
@@ -27,6 +27,7 @@
       const d = this.read();
       return Object.fromEntries(["entries", "attendance", "extras"].map(t => [t, d[t].filter(r => inRange(r, a, b))]));
     },
+    async loadSites() { return this.read().sites; },
     // 編集の記録（新しい順）
     async loadLogs(n) {
       const d = this.read();
@@ -108,6 +109,7 @@
       const [entries, attendance, extras] = await Promise.all([all("entries", "date,member_id"), all("attendance", "date,member_id"), all("extras", "id")]);
       return { entries, attendance, extras };
     },
+    loadSites: () => api("sites?select=*").then(r => r.json()),
     // 編集の記録（新しい順）。書くのはデータベース側で、アプリは読むだけ
     async loadLogs(n) {
       const g = p => api(p).then(r => r.json());

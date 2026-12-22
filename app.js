@@ -169,27 +169,31 @@
   }
   // 現場ごと・名前ごとに日数を数える。「その他」に入れた日は、元の予定ではなく入れた現場で数える。
   function report(r) {
-    const t0 = today(), nm = new Map(data.members.map(m => [m.id, m.name])), sites = new Map();
+    const zero = () => ({ plan: 0, 出勤: 0, 遅刻: 0, 早退: 0, 休み: 0, none: 0 });
+    const t0 = today(), nm = new Map(data.members.map(m => [m.id, m.name])), sites = new Map(), all = zero();
+    // 「A・B」のように2つの現場を合わせた行き先は、AとBの両方に数える（全体の合計では1回だけ）
+    const labels = new Set(data.places.map(p => p.label)), parts = v => { const l = v.split("・"); return l.every(x => labels.has(x)) ? l : [v]; };
     const at = (site, name) => {
       if (!sites.has(site)) sites.set(site, new Map());
       const g = sites.get(site);
-      if (!g.has(name)) g.set(name, { plan: 0, 出勤: 0, 遅刻: 0, 早退: 0, 休み: 0, none: 0 });
+      if (!g.has(name)) g.set(name, zero());
       return g.get(name);
     };
+    const count = (site, name, k) => { parts(site).forEach(x => at(x, name)[k]++); all[k]++; };
     const key = (d, n) => `${d}|${n}`, moved = new Set(r.extras.map(e => key(e.date, e.name)));
     const st = new Map(r.attendance.map(x => [key(x.date, x.member_id), x.status]));
     r.entries.forEach(e => {
       const k = key(e.date, e.member_id), s = st.get(k), n = nm.get(e.member_id);
       st.delete(k);
       if (moved.has(key(e.date, n)) || (e.value === "休み" && (!s || s === "休み"))) return;
-      const c = at(e.value === "休み" ? "休みの予定だった日" : e.value, n);
-      if (e.value !== "休み") c.plan++;
-      if (s) c[s]++; else if (e.date <= t0) c.none++;
+      const site = e.value === "休み" ? "休みの予定だった日" : e.value;
+      if (e.value !== "休み") count(site, n, "plan");
+      if (s) count(site, n, s); else if (e.date <= t0) count(site, n, "none");
     });
     // 予定が入っていない日につけた出欠
-    st.forEach((s, k) => { const [d, id] = k.split("|"), n = nm.get(id); if (!moved.has(key(d, n))) at("予定なし", n)[s]++; });
-    r.extras.forEach(e => { const c = at(e.place || "現場未定", e.name); e.status ? c[e.status]++ : c.none++; });
-    return sites;
+    st.forEach((s, k) => { const [d, id] = k.split("|"), n = nm.get(id); if (!moved.has(key(d, n))) count("予定なし", n, s); });
+    r.extras.forEach(e => count(e.place || "現場未定", e.name, e.status || "none"));
+    return { sites, all };
   }
   const came = c => c.出勤 + c.遅刻 + c.早退;
   function sumView() {
@@ -199,12 +203,12 @@
       !sumAll && h("div", { class: "bar" }, btn("◀ 前の月", () => mv(-1)), h("span", { class: "period" }, `${y}年${n}月`), btn("次の月 ▶", () => mv(1))));
     if (data.rep?.month !== (sumAll ? "all" : month)) return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "集計しています…"))];
     const order = places().map(p => p.label), rank = v => order.includes(v) ? order.indexOf(v) : 999;
-    const l = [...report(data.rep)].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0], "ja"));
+    const { sites, all } = report(data.rep), l = [...sites].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0], "ja"));
     const total = g => [...g.values()].reduce((t, c) => { for (const k in c) t[k] = (t[k] || 0) + c[k]; return t; }, {});
     const line = c => h("div", { class: "row tally" }, [["予定", c.plan], ["出勤", c.出勤], ["遅刻", c.遅刻], ["早退", c.早退], ["休み", c.休み], ["未入力", c.none]].map(([t, v]) => h("span", {}, `${t} `, h("b", {}, String(v)))));
-    const all = total(new Map(l.map(([v, g]) => [v, total(g)]))), ds = [...data.rep.entries, ...data.rep.attendance, ...data.rep.extras].map(r => r.date).sort();
+    const ds = [...data.rep.entries, ...data.rep.attendance, ...data.rep.extras].map(r => r.date).sort();
     const ymd = d => `${+d.slice(0, 4)}/${md(d)}`, period = ds.length ? `${ymd(ds[0])}～${ymd(ds.at(-1))}（先の予定も含みます）` : "";
-    return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "「のべ」は人数×日数です（1人が3日出たら3）。遅刻・早退も出た数に入れます。未入力は今日までの分です。"),
+    return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "「のべ」は人数×日数です（1人が3日出たら3）。遅刻・早退も出た数に入れます。未入力は今日までの分です。1日に2つの現場へ行く予定は両方の現場に数え、全現場の合計では1回だけ数えます。"),
       !l.length && h("p", {}, sumAll ? "予定と出欠はまだありません。" : "この月の予定と出欠はまだありません。"),
       l.length > 0 && h("section", { class: "card" }, h("h2", {}, `全現場の合計　出た人 のべ${came(all)}`), sumAll && h("div", { class: "row muted" }, period), line(all)),
       l.map(([v, g]) => {

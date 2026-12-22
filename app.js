@@ -37,7 +37,7 @@
   const listed = v => data.places.some(p => p.label === v);
   // 「A・B」のように現場をつないだ行き先なら [A, B] を返す。リストに1つの名前として登録された「A・B」は、AもBもリストにあるときだけ分ける
   const pair = v => { const l = (v || "").split("・"); return l.length > 1 && l.every(x => x.trim()) && (!listed(v) || l.every(listed)) ? l : null; };
-  const paint = v => { const p = data.places.find(x => x.label === v), two = !p && pair(v); if (two?.length === 2) { const [a, b] = two.map(x => data.places.find(q => q.label === x)?.bg || "#fff"); return { background: `linear-gradient(90deg, ${a} 50%, ${b} 50%)`, color: "#000" }; } return p ? { background: p.bg, color: p.fg } : v ? { background: "#fff", color: "#000" } : {}; };
+  const paint = v => { const p = data.places.find(x => x.label === v), two = pair(v); if (two?.length === 2) { const [a, b] = two.map(x => data.places.find(q => q.label === x)?.bg || "#fff"); return { background: `linear-gradient(90deg, ${a} 50%, ${b} 50%)`, color: "#000" }; } return p ? { background: p.bg, color: p.fg } : v ? { background: "#fff", color: "#000" } : {}; };
 
   function toast(msg, undo) {
     const t = $("toast"); clearTimeout(toast.t);

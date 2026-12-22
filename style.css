@@ -48,7 +48,7 @@ dialog{border:0;border-radius:14px;padding:16px;width:min(480px,calc(100vw - 20p
 dialog::backdrop{background:#0007}
 dialog h2{margin:0 0 10px;font-size:18px}
 .places{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;margin:12px 0}
-.places button{min-height:48px;padding:0 4px}
+.places button{min-height:48px;padding:0 4px;word-break:keep-all;overflow-wrap:anywhere}
 .places button.on{outline:3px solid var(--navy)}
 label.f{display:block;margin:10px 0}
 label.f input:not([type=checkbox]):not([type=color]),label.f select{display:block;width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:#fff}

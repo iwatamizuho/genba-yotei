@@ -236,9 +236,9 @@
     const order = places().map(p => p.label), rank = v => order.includes(v) ? order.indexOf(v) : 999;
     const { sites, all } = report(data.rep), l = [...sites].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0], "ja"));
     const total = g => [...g.values()].reduce((t, c) => { for (const k in c) t[k] = (t[k] || 0) + c[k]; return t; }, {});
-    const line = c => h("div", { class: "row tally" }, [["予定", c.plan], ["出勤", c.出勤], ["遅刻", c.遅刻], ["早退", c.早退], ["休み", c.休み], ["未入力", c.none]].map(([t, v]) => h("span", {}, `${t} `, h("b", {}, num(v)))));
-    const ds = [...data.rep.entries, ...data.rep.attendance, ...data.rep.extras].map(r => r.date).sort();
-    const ymd = d => `${+d.slice(0, 4)}/${md(d)}`, period = ds.length ? `${ymd(ds[0])}～${ymd(ds.at(-1))}（先の予定も含みます）` : "";
+    const line = c => h("div", { class: "row tally" }, [["出勤", c.出勤], ["遅刻", c.遅刻], ["早退", c.早退], ["休み", c.休み], ["未入力", c.none]].map(([t, v]) => h("span", {}, `${t} `, h("b", {}, num(v)))));
+    const ds = [...data.rep.entries.filter(r => r.date <= today()), ...data.rep.attendance, ...data.rep.extras].map(r => r.date).sort();
+    const ymd = d => `${+d.slice(0, 4)}/${md(d)}`, period = ds.length ? `${ymd(ds[0])}～${ymd(ds.at(-1))}` : "";
     return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "「のべ」は人数×日数です（1人が3日出たら3）。遅刻・早退も出た数に入れます。未入力は今日までの分です。2つの現場へ行く日は、それぞれの現場に0.5ずつ数えます。"),
       !l.length && h("p", {}, sumAll ? "予定と出欠はまだありません。" : "この月の予定と出欠はまだありません。"),
       l.length > 0 && h("section", { class: "card" }, h("h2", {}, `全現場の合計　出た人 のべ${num(came(all))}`), sumAll && h("div", { class: "row muted" }, period), line(all)),

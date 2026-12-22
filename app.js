@@ -28,7 +28,7 @@
   const monthAdd = (m, k) => { const [y, n] = m.split("-").map(Number); return new Date(Date.UTC(y, n - 1 + k, 1)).toISOString().slice(0, 7); };
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
-  let tab = innerWidth < 600 ? "day" : "grid", start = today(), day = today(), data = null, seq = 0, attMode = "daily", openMeet = null, month = today().slice(0, 7), openSite = null;
+  let tab = innerWidth < 600 ? "day" : "grid", start = today(), day = today(), data = null, seq = 0, attMode = "daily", openMeet = null, month = today().slice(0, 7), openSite = null, sumAll = false;
   const bySort = (a, b) => a.sort - b.sort;
   const members = () => data.members.filter(m => m.active !== false).sort(bySort);
   const places = () => [...data.places].sort(bySort);
@@ -50,8 +50,8 @@
     const my = ++seq;
     const [a, b] = tab === "day" || tab === "att" ? [day, day] : [start, add(start, DAYS - 1)];
     try {
-      const sum = tab === "att" && attMode === "sum", m = month;
-      const [base, att, rep] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}, sum ? Store.loadReport(`${m}-01`, monthEnd(m)) : null]);
+      const sum = tab === "att" && attMode === "sum", m = sumAll ? "all" : month;
+      const [base, att, rep] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}, sum ? (m === "all" ? Store.loadReport("2000-01-01", "2999-12-31") : Store.loadReport(`${m}-01`, monthEnd(m))) : null]);
       const d = { ...base, ...att, ...(rep && { rep: { month: m, ...rep } }) };
       if (my !== seq) return;
       const changed = JSON.stringify(d) !== JSON.stringify(data);
@@ -194,14 +194,19 @@
   const came = c => c.出勤 + c.遅刻 + c.早退;
   function sumView() {
     const mv = k => { month = monthAdd(month, k); openSite = null; render(); load(); }, [y, n] = month.split("-").map(Number);
-    const bar = h("div", { class: "bar" }, btn("◀ 前の月", () => mv(-1)), h("span", { class: "period" }, `${y}年${n}月`), btn("次の月 ▶", () => mv(1)));
-    if (data.rep?.month !== month) return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "集計しています…"))];
+    const sw = (on, t) => btn(t, () => { sumAll = on; openSite = null; render(); load(); }, on === sumAll ? "main" : null, { "aria-pressed": String(on === sumAll) });
+    const bar = h("div", {}, h("div", { class: "bar" }, sw(false, "月ごと"), sw(true, "全部の合計")),
+      !sumAll && h("div", { class: "bar" }, btn("◀ 前の月", () => mv(-1)), h("span", { class: "period" }, `${y}年${n}月`), btn("次の月 ▶", () => mv(1))));
+    if (data.rep?.month !== (sumAll ? "all" : month)) return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "集計しています…"))];
     const order = places().map(p => p.label), rank = v => order.includes(v) ? order.indexOf(v) : 999;
     const l = [...report(data.rep)].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0], "ja"));
     const total = g => [...g.values()].reduce((t, c) => { for (const k in c) t[k] = (t[k] || 0) + c[k]; return t; }, {});
     const line = c => h("div", { class: "row tally" }, [["予定", c.plan], ["出勤", c.出勤], ["遅刻", c.遅刻], ["早退", c.早退], ["休み", c.休み], ["未入力", c.none]].map(([t, v]) => h("span", {}, `${t} `, h("b", {}, String(v)))));
+    const all = total(new Map(l.map(([v, g]) => [v, total(g)]))), ds = [...data.rep.entries, ...data.rep.attendance, ...data.rep.extras].map(r => r.date).sort();
+    const ymd = d => `${+d.slice(0, 4)}/${md(d)}`, period = ds.length ? `${ymd(ds[0])}～${ymd(ds.at(-1))}（先の予定も含みます）` : "";
     return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "「のべ」は人数×日数です（1人が3日出たら3）。遅刻・早退も出た数に入れます。未入力は今日までの分です。"),
-      !l.length && h("p", {}, "この月の予定と出欠はまだありません。"),
+      !l.length && h("p", {}, sumAll ? "予定と出欠はまだありません。" : "この月の予定と出欠はまだありません。"),
+      l.length > 0 && h("section", { class: "card" }, h("h2", {}, `全現場の合計　出た人 のべ${came(all)}`), sumAll && h("div", { class: "row muted" }, period), line(all)),
       l.map(([v, g]) => {
         const t = total(g), open = openSite === v;
         return h("section", { class: "card" }, h("h3", { style: order.includes(v) ? paint(v) : { background: "#eceff3" } }, `${v}　出た人 のべ${came(t)}`), line(t),
@@ -316,7 +321,8 @@
     } }, h("h2", {}, "合言葉を入れてください"), field("会社の合言葉", pw), err, h("button", { class: "main" }, "開く")));
   }
 
-  const tick = () => { if (!document.hidden && !dlg.open && Store.signedIn() && data) load(); };
+  // 集計は件数が多いので自動更新せず、開いたときに読み込む
+  const tick = () => { if (!(tab === "att" && attMode === "sum") && !document.hidden && !dlg.open && Store.signedIn() && data) load(); };
   setInterval(tick, 20000);
   document.addEventListener("visibilitychange", tick);
   Store.signedIn() ? load() : loginView();

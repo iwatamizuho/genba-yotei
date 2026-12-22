@@ -56,9 +56,9 @@
     const [a, b] = tab === "day" || tab === "att" ? [day, day] : [start, add(start, DAYS - 1)];
     try {
       const sum = tab === "att" && attMode === "sum", m = sumAll ? "all" : month;
-      const log = tab === "set" && setMode === "log";
+      const log = tab === "set" && setMode === "log" && Store.isAdmin();
       const [base, att, rep, logs, sites] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}, sum ? (m === "all" ? Store.loadReport("2000-01-01", "2999-12-31") : Store.loadReport(`${m}-01`, monthEnd(m))) : null, log ? Store.loadLogs(logN) : null, tab === "sites" ? Store.loadSites() : null]);
-      const d = { ...base, ...att, ...(rep && { rep: { month: m, ...rep } }), log: logs, sites };
+      const d = { ...base, ...att, ...(rep && { rep: { month: m, ...rep } }), log: logs, sites: sites?.rows, maps: sites?.maps };
       if (my !== seq) return;
       const changed = JSON.stringify(d) !== JSON.stringify(data);
       const err = $("status").textContent.startsWith("⚠");
@@ -329,9 +329,9 @@
     const line = (t, v, act) => (v || act) && h("div", { class: "row" }, h("span", { class: "muted lb" }, t), h("span", { class: "t pre" }, v), act);
     return [h("div", { class: "wrap" },
       l.map(s => {
-        const map = /^https?:\/\//.test(s.map_url) ? s.map_url : s.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address)}` : "", tel = s.phone.normalize("NFKC").replace(/[^\d+]/g, "");
+        const map = s.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address)}` : "", tel = s.phone.normalize("NFKC").replace(/[^\d+]/g, "");
         return h("section", { class: "card" }, h("h3", { style: order.includes(s.name) ? paint(s.name) : { background: "#eceff3" } }, s.name),
-          line("住所", s.address, map && link("地図を開く", map, out)), line("担当者", s.contact), line("電話", s.phone, tel && link("電話する", `tel:${tel}`)), line("メモ", s.memo),
+          line("住所", s.address, map && link("地図を開く", map, out)), line("案内図", s.map_name, s.map_path && (data.maps[s.map_path] ? link("案内図を開く", data.maps[s.map_path], out) : h("span", { class: "muted" }, "開けません"))), line("担当者", s.contact), line("電話", s.phone, tel && link("電話する", `tel:${tel}`)), line("メモ", s.memo),
           h("div", { class: "row" }, btn("修正", () => editSite(s), null, { "aria-label": `${s.name}を修正` })));
       }),
       rest.length > 0 && h("section", { class: "card" }, h("h2", {}, "まだ入れていない現場"), h("div", { class: "row muted" }, "押すと、住所や担当者を入れられます"), h("div", { class: "in" }, rest.map(v => btn(v, () => editSite(null, v), "name", { style: paint(v) })))),
@@ -339,18 +339,38 @@
   }
   function editSite(s, name) {
     const inp = (k, max, ph, type = "text") => h("input", { type, maxlength: max, value: s?.[k] || "", placeholder: ph, autocomplete: "off" });
-    const n = inp("name", 40, "例：神戸"), ad = inp("address", 200, "例：大阪市〇〇区〇〇1-2-3"), mp = inp("map_url", 1000, "https://…", "url"), ct = inp("contact", 100, "例：〇〇設備　田中さん"), ph = inp("phone", 40, "例：06-0000-0000", "tel");
-    const memo = h("textarea", { maxlength: 2000, rows: 5, placeholder: "例：入口は裏側、駐車場は2台まで" }), err = h("p", { class: "err", role: "alert" });
+    const n = inp("name", 40, "例：神戸"), ad = inp("address", 200, "例：大阪市〇〇区〇〇1-2-3"), ct = inp("contact", 100, "例：〇〇設備　田中さん"), ph = inp("phone", 40, "例：06-0000-0000", "tel");
+    const file = h("input", { type: "file", accept: "application/pdf,.pdf" }), now = h("div", {});
+    let kept = s?.map_path ? { map_path: s.map_path, map_name: s.map_name } : { map_path: "", map_name: "" };
+    const showNow = () => now.replaceChildren(...(kept.map_path ? [h("div", { class: "now" }, h("span", { class: "t" }, `今の案内図：${kept.map_name}`), btn("外す", () => { kept = { map_path: "", map_name: "" }; showNow(); }, "danger"))] : []));
+    showNow();
+    const memo = h("textarea", { maxlength: 2000, rows: 3, placeholder: "例：入口は裏側、駐車場は2台まで" }), err = h("p", { class: "err", role: "alert" });
     if (!s) n.value = name;
     memo.value = s?.memo || "";
-    open(h("h2", {}, s ? "現場を修正" : "現場を追加"), field("現場名", n), field("住所（入れると地図が開けます）", ad), field("担当者", ct), field("電話", ph), field("メモ（何でも貼り付けられます）", memo), field("地図のリンク（なくてもよい）", mp), err,
+    const ok = btn("保存", async () => {
+      const f = file.files[0], r = { id: s?.id || uid(), name: n.value.trim(), address: ad.value.trim(), contact: ct.value.trim(), phone: ph.value.trim(), memo: memo.value.trim(), ...kept };
+      err.textContent = !r.name ? "現場名を入れてください" : data.sites.some(x => x.name === r.name && x.id !== r.id) ? "同じ名前の現場がもうあります" : f && f.size > 10485760 ? "PDFが大きすぎます。10MBまでにしてください" : "";
+      if (err.textContent) return;
+      if (f) {
+        // 送り終わるまで画面を閉じない（失敗しても入力が消えないように）
+        ok.disabled = true; ok.textContent = "PDFを送っています…";
+        try {
+          if (await f.slice(0, 5).text() !== "%PDF-") throw Object.assign(new Error("pdf"), { pdf: true });
+          r.map_path = `${uid()}.pdf`; r.map_name = f.name.slice(0, 200);
+          await Store.upload(r.map_path, f);
+        } catch (e) {
+          ok.disabled = false; ok.textContent = "保存";
+          if (e.login) return fail(e);
+          err.textContent = e.pdf ? "PDFのファイルを選んでください" : "PDFを送れませんでした。電波を確認して、もう一度押してください";
+          return;
+        }
+        if (!dlg.open) return;
+      }
+      close(); save(() => Store.put("sites", [r]), `${r.name}を保存しました`, s && (() => save(() => Store.put("sites", [s]), "元に戻しました")));
+    }, "main");
+    open(h("h2", {}, s ? "現場を修正" : "現場を追加"), field("現場名", n), field("住所（入れると地図が開けます）", ad), field("担当者", ct), field("電話", ph), field("メモ（何でも貼り付けられます）", memo), field("現場案内図（PDF、10MBまで）", file), now, err,
       h("div", { class: "acts" }, s && btn("削除", () => { close(); save(() => Store.del("sites", { id: [s.id] }), `${s.name}を現場一覧から消しました`, () => save(() => Store.put("sites", [s]), "元に戻しました")); }, "danger"), btn("閉じる", close),
-        btn("保存", () => {
-          const r = { id: s?.id || uid(), name: n.value.trim(), address: ad.value.trim(), map_url: mp.value.trim(), contact: ct.value.trim(), phone: ph.value.trim(), memo: memo.value.trim() };
-          err.textContent = !r.name ? "現場名を入れてください" : data.sites.some(x => x.name === r.name && x.id !== r.id) ? "同じ名前の現場がもうあります" : r.map_url && !/^https?:\/\//.test(r.map_url) ? "地図のリンクは https:// で始まるものを入れてください" : "";
-          if (err.textContent) return;
-          close(); save(() => Store.put("sites", [r]), `${r.name}を保存しました`, s && (() => save(() => Store.put("sites", [s]), "元に戻しました")));
-        }, "main")));
+        ok));
   }
 
   // --- 編集の記録 ---
@@ -368,8 +388,8 @@
       case "rsvps": return [`${who}　「${title(r.meeting_id)}」への返事`, to(x => x.answer, "未入力")];
       case "members": return [`名前「${r.name}」`, !b ? "追加" : !a ? "削除" : b.name !== a.name ? `${b.name} → ${a.name}` : b.active !== a.active ? (a.active ? "表に戻した" : "表から外した") : order ? "並び順を変えた" : "変更"];
       case "sites": {
-        const F = { name: "現場名", address: "住所", map_url: "地図", contact: "担当者", phone: "電話", memo: "メモ" }, ch = b && a ? Object.keys(F).filter(k => a[k] !== b[k]) : [];
-        return [`現場一覧「${r.name}」`, !b ? "追加" : !a ? "削除" : ch.map(k => k === "map_url" || k === "memo" ? `${F[k]}を変えた` : `${F[k]}：${b[k] || "空き"} → ${a[k] || "空き"}`).join("、")];
+        const F = { name: "現場名", address: "住所", map_url: "地図", map_name: "案内図", contact: "担当者", phone: "電話", memo: "メモ" }, ch = b && a ? Object.keys(F).filter(k => a[k] !== b[k]) : [];
+        return [`現場一覧「${r.name}」`, !b ? "追加" : !a ? "削除" : ch.map(k => k === "map_url" || k === "map_name" || k === "memo" ? `${F[k]}を変えた` : `${F[k]}：${b[k] || "空き"} → ${a[k] || "空き"}`).join("、")];
       }
       case "places": return [`行き先「${r.label}」`, !b ? "追加" : !a ? "リストから外した" : order ? "並び順を変えた" : "色・メモを変えた"];
       default: return [tbl, "変更"];
@@ -383,7 +403,18 @@
       ...[...days].map(([d, l]) => h("section", { class: "card" }, h("h2", {}, mdw(d)), l.map(([t, what, how]) => h("div", { class: "row log" }, h("span", { class: "muted" }, t), h("span", { class: "t" }, h("b", {}, what), h("br"), how))))),
       rows.length >= logN && btn("もっと前を見る", () => { logN += 200; load(); })];
   }
+  // 管理者でない端末の「設定」。管理者の合言葉を入れると中身が出る
+  function lockView() {
+    const pw = h("input", { type: "password", autocomplete: "current-password", required: true }), err = h("p", { class: "err", role: "alert" });
+    return [h("form", { class: "wrap", onsubmit: async e => {
+      e.preventDefault(); err.textContent = "";
+      try { await Store.loginAdmin(pw.value); main.replaceChildren(); load(); }
+      catch (x) { err.textContent = x.status === 400 ? "管理者の合言葉が違います" : x.status === 429 ? "回数が多すぎます。少し待ってください" : "つながりませんでした。電波を確認してください"; }
+    } }, h("h2", {}, "設定は管理者だけが使えます"), field("管理者の合言葉", pw), err, h("button", { class: "main" }, "開く")),
+      h("div", { class: "wrap" }, btn("この端末からログアウト", () => { Store.logout(); data = null; loginView(); }))];
+  }
   function setView() {
+    if (!Store.isAdmin()) return lockView();
     const sw = (k, t) => btn(t, () => { setMode = k; logN = 100; main.replaceChildren(); load(); }, k === setMode ? "main" : null, { "aria-pressed": String(k === setMode) });
     const bar = h("div", { class: "bar" }, sw("set", "名前・行き先"), sw("log", "編集の記録"));
     if (setMode === "log") return [bar, h("div", { class: "wrap" }, logView())];
@@ -428,8 +459,8 @@
     } }, h("h2", {}, "合言葉を入れてください"), field("会社の合言葉", pw), err, h("button", { class: "main" }, "開く")));
   }
 
-  // 集計は件数が多いので自動更新せず、開いたときに読み込む
-  const tick = () => { if (!(tab === "att" && attMode === "sum") && !document.hidden && !dlg.open && Store.signedIn() && data) load(); };
+  // 集計は件数が多いので自動更新せず、開いたときに読み込む。管理者の合言葉の入力中も、消えないよう更新しない
+  const tick = () => { if (!(tab === "att" && attMode === "sum") && !(tab === "set" && !Store.isAdmin()) && !document.hidden && !dlg.open && Store.signedIn() && data) load(); };
   setInterval(tick, 20000);
   document.addEventListener("visibilitychange", tick);
   Store.signedIn() ? load() : loginView();

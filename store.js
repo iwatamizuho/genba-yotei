@@ -10,6 +10,7 @@
   const local = {
     mode: "local",
     signedIn: () => true,
+    isAdmin: () => true,
     read() {
       const s = localStorage.getItem(LS);
       return { ...Object.fromEntries(Object.keys(PK).map(t => [t, []])), ...(s ? JSON.parse(s) : structuredClone(window.YOTEI_SEED || {})) };
@@ -27,7 +28,12 @@
       const d = this.read();
       return Object.fromEntries(["entries", "attendance", "extras"].map(t => [t, d[t].filter(r => inRange(r, a, b))]));
     },
-    async loadSites() { return this.read().sites; },
+    async loadSites() { const d = this.read(); return { rows: d.sites, maps: d.files || {} }; },
+    async upload(path, file) {
+      const url = await new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ng; r.readAsDataURL(file); }), d = this.read();
+      (d.files ||= {})[path] = url;
+      localStorage.setItem(LS, JSON.stringify(d));
+    },
     // 編集の記録（新しい順）
     async loadLogs(n) {
       const d = this.read();
@@ -58,31 +64,37 @@
   let ses = null, refreshing = null;
   try { ses = JSON.parse(localStorage.getItem(SK)); } catch { /* 壊れていたら未ログイン扱い */ }
   const keep = s => { ses = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
-  async function token(grant, body) {
+  async function token(grant, body, admin) {
     const r = await fetch(`${cfg.url}/auth/v1/token?grant_type=${grant}`, {
       method: "POST", headers: { apikey: cfg.key, "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) { const e = new Error("auth"); e.status = r.status; throw e; }
     const j = await r.json();
-    keep({ a: j.access_token, r: j.refresh_token, x: Date.now() + j.expires_in * 1000 });
+    keep({ a: j.access_token, r: j.refresh_token, x: Date.now() + j.expires_in * 1000, admin });
   }
   function refresh() {
-    return refreshing ||= token("refresh_token", { refresh_token: ses.r })
+    return refreshing ||= token("refresh_token", { refresh_token: ses.r }, ses.admin)
       .catch(e => { if (e.status === 400 || e.status === 401 || e.status === 403) { keep(null); e.login = true; } throw e; })
       .finally(() => { refreshing = null; });
   }
-  async function api(path, opt = {}) {
+  async function api(path, opt = {}, base = "rest/v1") {
     if (!ses) { const e = new Error("login"); e.login = true; throw e; }
     if (Date.now() > ses.x - 60000) await refresh();
-    const r = await fetch(`${cfg.url}/rest/v1/${path}`, { ...opt, cache: "no-store",
+    const r = await fetch(`${cfg.url}/${base}/${path}`, { ...opt, cache: "no-store",
       headers: { apikey: cfg.key, Authorization: `Bearer ${ses.a}`, "Content-Type": "application/json", ...opt.headers } });
     if (r.status === 401) { keep(null); const e = new Error("login"); e.login = true; throw e; }
-    if (!r.ok) throw new Error(`保存先エラー ${r.status}`);
+    if (!r.ok) { const e = new Error(`保存先エラー ${r.status}`); e.status = r.status; throw e; }
     return r;
   }
+  const BUCKET = "site-maps";
+  let maps = { until: 0, url: {} };
   const cloud = {
     mode: "cloud",
     signedIn: () => !!ses,
-    login: pw => token("password", { email: cfg.loginEmail, password: pw }),
+    // 合言葉は、みんな用と管理者用のどちらでも入れる
+    login: pw => token("password", { email: cfg.loginEmail, password: pw }, false).catch(e => { if (e.status === 400 && cfg.adminEmail) return cloud.loginAdmin(pw); throw e; }),
+    loginAdmin: pw => token("password", { email: cfg.adminEmail, password: pw }, true),
+    // 画面を出し分けるための目印。実際の制限はデータベース側でかけている。adminEmail が無いうちは全員が設定を使える
+    isAdmin: () => !cfg.adminEmail || !!ses?.admin,
     logout: () => keep(null),
     async load(a, b) {
       const g = p => api(p).then(r => r.json()), rng = `date=gte.${a}&date=lte.${b}`;
@@ -109,7 +121,19 @@
       const [entries, attendance, extras] = await Promise.all([all("entries", "date,member_id"), all("attendance", "date,member_id"), all("extras", "id")]);
       return { entries, attendance, extras };
     },
-    loadSites: () => api("sites?select=*").then(r => r.json()),
+    // 案内図のPDFは非公開なので、1時間だけ使える住所をまとめて作り、30分は使い回す
+    async loadSites() {
+      const rows = await (await api("sites?select=*")).json(), paths = rows.map(s => s.map_path).filter(Boolean);
+      if (Date.now() > maps.until) maps = { until: Date.now() + 18e5, url: {} };
+      const need = paths.filter(p => !maps.url[p]);
+      if (need.length) {
+        // 案内図だけ失敗しても、住所や電話は見られるようにする
+        const l = await api(`object/sign/${BUCKET}`, { method: "POST", body: JSON.stringify({ expiresIn: 3600, paths: need }) }, "storage/v1").then(r => r.json()).catch(e => { if (e.login) throw e; return []; });
+        l.forEach(x => { if (x.signedURL) maps.url[x.path] = `${cfg.url}/storage/v1${x.signedURL}`; });
+      }
+      return { rows, maps: { ...maps.url } };
+    },
+    upload: (path, file) => api(`object/${BUCKET}/${path}`, { method: "POST", headers: { "Content-Type": "application/pdf" }, body: file }, "storage/v1"),
     // 編集の記録（新しい順）。書くのはデータベース側で、アプリは読むだけ
     async loadLogs(n) {
       const g = p => api(p).then(r => r.json());

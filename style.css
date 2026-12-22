@@ -46,6 +46,8 @@ tr.ev td button{color:#b00020;font-size:13px;white-space:normal;line-height:1.15
 .lb{flex:0 0 48px}.pre{white-space:pre-wrap}
 a.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit;text-decoration:none;white-space:nowrap}
 textarea{font:inherit;color:inherit;display:block;width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff;resize:vertical}
+input[type=file]{padding:7px 8px!important}
+.now{display:flex;gap:8px;align-items:center}.now .t{flex:1;min-width:0;overflow-wrap:anywhere}
 .muted{color:#59616e;font-size:14px}
 dialog{border:0;border-radius:14px;padding:16px;width:min(480px,calc(100vw - 20px));max-height:88dvh;overflow:auto}
 dialog::backdrop{background:#0007}

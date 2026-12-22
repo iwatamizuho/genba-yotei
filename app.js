@@ -28,7 +28,7 @@
   const monthAdd = (m, k) => { const [y, n] = m.split("-").map(Number); return new Date(Date.UTC(y, n - 1 + k, 1)).toISOString().slice(0, 7); };
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
-  let tab = innerWidth < 600 ? "day" : "grid", start = today(), day = today(), data = null, seq = 0, attMode = "daily", openMeet = null, month = today().slice(0, 7), openSite = null, sumAll = false;
+  let tab = innerWidth < 600 ? "day" : "grid", start = today(), day = today(), data = null, seq = 0, attMode = "daily", openMeet = null, month = today().slice(0, 7), openSite = null, sumAll = false, setMode = "set", logN = 100;
   const bySort = (a, b) => a.sort - b.sort;
   const members = () => data.members.filter(m => m.active !== false).sort(bySort);
   const places = () => [...data.places].sort(bySort);
@@ -56,8 +56,9 @@
     const [a, b] = tab === "day" || tab === "att" ? [day, day] : [start, add(start, DAYS - 1)];
     try {
       const sum = tab === "att" && attMode === "sum", m = sumAll ? "all" : month;
-      const [base, att, rep] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}, sum ? (m === "all" ? Store.loadReport("2000-01-01", "2999-12-31") : Store.loadReport(`${m}-01`, monthEnd(m))) : null]);
-      const d = { ...base, ...att, ...(rep && { rep: { month: m, ...rep } }) };
+      const log = tab === "set" && setMode === "log";
+      const [base, att, rep, logs] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}, sum ? (m === "all" ? Store.loadReport("2000-01-01", "2999-12-31") : Store.loadReport(`${m}-01`, monthEnd(m))) : null, log ? Store.loadLogs(logN) : null]);
+      const d = { ...base, ...att, ...(rep && { rep: { month: m, ...rep } }), log: logs };
       if (my !== seq) return;
       const changed = JSON.stringify(d) !== JSON.stringify(data);
       const err = $("status").textContent.startsWith("⚠");
@@ -319,12 +320,41 @@
   }
 
   // --- 設定 ---
+  // --- 編集の記録 ---
+  // 1件の変更を [何を, どう変えたか] の言葉にする
+  function describe({ tbl, before: b, after: a }, meetings) {
+    const r = a || b, who = data.members.find(m => m.id === r.member_id)?.name || "？", to = (f, none) => `${b && f(b) || none} → ${a && f(a) || none}`;
+    const order = b && a && b.sort !== a.sort, title = id => meetings.find(m => m.id === id)?.title || "消した行事";
+    switch (tbl) {
+      case "entries": return [`${who}　${md(r.date)}の予定`, to(x => x.value, "空き")];
+      case "attendance": return [`${who}　${md(r.date)}の出欠`, to(x => x.status, "未入力")];
+      case "extras": return [`${r.name}　${md(r.date)}の出欠（その他）`, to(x => `${x.name !== r.name ? `${x.name} ` : ""}${x.place || "現場未定"} ${x.status || "未入力"}`, "なし")];
+      case "events": return [`${md(r.date)}の行事`, to(x => x.text, "空き")];
+      case "notes": return [r.kind === "sched" ? "連絡の「予定」" : "連絡事項", to(x => `${x.date ? `${md(x.date)} ` : ""}${x.text}`, "なし")];
+      case "meetings": return ["行事の参加", to(x => `${md(x.date)} ${x.title}${x.memo ? `（${x.memo}）` : ""}`, "なし")];
+      case "rsvps": return [`${who}　「${title(r.meeting_id)}」への返事`, to(x => x.answer, "未入力")];
+      case "members": return [`名前「${r.name}」`, !b ? "追加" : !a ? "削除" : b.name !== a.name ? `${b.name} → ${a.name}` : b.active !== a.active ? (a.active ? "表に戻した" : "表から外した") : order ? "並び順を変えた" : "変更"];
+      case "places": return [`行き先「${r.label}」`, !b ? "追加" : !a ? "リストから外した" : order ? "並び順を変えた" : "色・メモを変えた"];
+      default: return [tbl, "変更"];
+    }
+  }
+  function logView() {
+    if (!data.log) return h("p", { class: "muted" }, "読み込んでいます…");
+    const { rows, meetings } = data.log, days = new Map();
+    rows.forEach(r => { const t = new Date(r.at), d = t.toLocaleDateString("sv-SE"); days.set(d, [...(days.get(d) || []), [t.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }), ...describe(r, meetings)]]); });
+    return [!rows.length && h("p", {}, "まだ記録はありません。これから変えたものが、ここに出ます。"),
+      ...[...days].map(([d, l]) => h("section", { class: "card" }, h("h2", {}, mdw(d)), l.map(([t, what, how]) => h("div", { class: "row log" }, h("span", { class: "muted" }, t), h("span", { class: "t" }, h("b", {}, what), h("br"), how))))),
+      rows.length >= logN && btn("もっと前を見る", () => { logN += 200; load(); })];
+  }
   function setView() {
+    const sw = (k, t) => btn(t, () => { setMode = k; logN = 100; main.replaceChildren(); load(); }, k === setMode ? "main" : null, { "aria-pressed": String(k === setMode) });
+    const bar = h("div", { class: "bar" }, sw("set", "名前・行き先"), sw("log", "編集の記録"));
+    if (setMode === "log") return [bar, h("div", { class: "wrap" }, logView())];
     const hidden = data.members.filter(m => m.active === false);
     const swap = (l, i, j, t) => save(() => Store.put(t, [{ ...l[i], sort: l[j].sort }, { ...l[j], sort: l[i].sort }]), `${l[i].name || l[i].label}を${j < i ? "上" : "下"}へ動かしました`, () => save(() => Store.put(t, [l[i], l[j]]), "元に戻しました"));
     const ms = members(), ps = places();
     const ud = (l, i, t, n) => [btn("↑", () => swap(l, i, i - 1, t), null, { disabled: i === 0, "aria-label": `${n}を上へ` }), btn("↓", () => swap(l, i, i + 1, t), null, { disabled: i === l.length - 1, "aria-label": `${n}を下へ` })];
-    return [h("div", { class: "wrap" },
+    return [bar, h("div", { class: "wrap" },
       h("section", { class: "card" }, h("h2", {}, "名前"), ms.map((m, i) => h("div", { class: "row" }, h("span", { class: "t" }, m.name), ud(ms, i, "members", m.name), btn("修正", () => editMember(m)))), h("div", { class: "row" }, btn("＋ 人を追加", () => editMember(), "main"))),
       hidden.length ? h("section", { class: "card" }, h("h2", {}, "表に出していない人"), hidden.map(m => h("div", { class: "row" }, h("span", { class: "t" }, m.name), btn("表に戻す", () => save(() => Store.put("members", [{ ...m, active: true }]), "表に戻しました"))))) : null,
       h("section", { class: "card" }, h("h2", {}, "行き先"), ps.map((p, i) => h("div", { class: "row" }, h("span", { class: "t" }, h("span", { class: "name", style: { ...paint(p.label), padding: "6px 12px" } }, p.label), p.memo ? `　${p.memo}` : ""), ud(ps, i, "places", p.label), btn("修正", () => editPlace(p)))), h("div", { class: "row" }, btn("＋ 行き先を追加", () => editPlace(), "main"))),

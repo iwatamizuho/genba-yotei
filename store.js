@@ -27,17 +27,27 @@
       const d = this.read();
       return Object.fromEntries(["entries", "attendance", "extras"].map(t => [t, d[t].filter(r => inRange(r, a, b))]));
     },
+    // 編集の記録（新しい順）
+    async loadLogs(n) {
+      const d = this.read();
+      return { rows: (d.logs || []).slice(-n).reverse(), meetings: d.meetings };
+    },
+    log(d, t, before, after) {
+      if (JSON.stringify(before) !== JSON.stringify(after)) (d.logs ||= []).push({ id: d.logs.length + 1, at: new Date().toISOString(), tbl: t, before: before || null, after: after || null });
+    },
     async put(t, rows) {
       const d = this.read(), key = r => JSON.stringify(PK[t].map(k => r[k]));
       const m = new Map(d[t].map(r => [key(r), r]));
-      rows.forEach(r => m.set(key(r), { ...m.get(key(r)), ...r }));
+      rows.forEach(r => { const old = m.get(key(r)), now = { ...old, ...r }; this.log(d, t, old, now); m.set(key(r), now); });
       d[t] = [...m.values()];
       localStorage.setItem(LS, JSON.stringify(d));
     },
     // where: {列名: [値, ...]}
     async del(t, where) {
       const d = this.read();
-      d[t] = d[t].filter(r => !Object.entries(where).every(([k, v]) => v.includes(r[k])));
+      const hit = r => Object.entries(where).every(([k, v]) => v.includes(r[k]));
+      d[t].filter(hit).forEach(r => this.log(d, t, r, null));
+      d[t] = d[t].filter(r => !hit(r));
       localStorage.setItem(LS, JSON.stringify(d));
     }
   };
@@ -97,6 +107,12 @@
       };
       const [entries, attendance, extras] = await Promise.all([all("entries", "date,member_id"), all("attendance", "date,member_id"), all("extras", "id")]);
       return { entries, attendance, extras };
+    },
+    // 編集の記録（新しい順）。書くのはデータベース側で、アプリは読むだけ
+    async loadLogs(n) {
+      const g = p => api(p).then(r => r.json());
+      const [rows, meetings] = await Promise.all([g(`logs?select=*&order=id.desc&limit=${n}`), g("meetings?select=id,title")]);
+      return { rows, meetings };
     },
     put: (t, rows) => api(`${t}?on_conflict=${PK[t].join(",")}`, { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows) }),
     del(t, where) {

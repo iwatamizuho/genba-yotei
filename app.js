@@ -89,7 +89,8 @@
   // --- 予定表 ---
   function gridView() {
     const ds = Array.from({ length: DAYS }, (_, i) => add(start, i));
-    const mv = s => { start = s; load(); };
+    // 期間を変えたら、表の横位置も先頭（最初の日）に戻す
+    const mv = s => { start = s; const w = main.querySelector(".gridwrap"); if (w) w.scrollLeft = 0; load(); };
     const cell = (v, d, st, label, click) => h("td", { class: dayCls(d)?.replace("today", "") }, btn(v, click, v.length > 3 ? "long" : null, { style: st, "aria-label": `${label} ${mdw(d)} ${v || "空き"}` }));
     return [
       h("div", { class: "bar" }, btn("◀ 1週前", () => mv(add(start, -7))), btn("今日", () => mv(today())), btn("1週後 ▶", () => mv(add(start, 7))),
@@ -117,10 +118,12 @@
       const l = chosen();
       err.textContent = !l.length ? "行き先を押すか、入力してください" : l.length > 2 || (l.length === 2 && picked.length === 1 && l[1].includes("・")) ? "選べるのは2つまでです" : l.length === 2 && l.includes("休み") ? "「休み」は現場と一緒に選べません" : "";
       if (!err.textContent) put(l.length === 1 ? l[0] : join(l));
-    }, "main");
+    }, "main decide");
     const label = () => { const l = chosen(); err.textContent = ""; ok.textContent = l.length && l.length < 3 ? `「${join(l)}」に決定` : "決定"; };
     const pick = v => {
-      if (v === "休み") return put(v);
+      // 「休み」と現場は一緒に選べないので、あとから押したほうに切り替える
+      picked = picked.filter(x => (x === "休み") === (v === "休み"));
+      if (v === "休み") free.value = "";
       if (!picked.includes(v) && chosen().length > 1) { err.textContent = "選べるのは2つまでです。変えるときは、選んだものをもう一度押すと外れます"; return; }
       picked = picked.includes(v) ? picked.filter(x => x !== v) : [...picked, v];
       draw();
@@ -132,9 +135,9 @@
     };
     box.className = "places";
     draw();
-    open(h("h2", {}, `${m.name}　${mdw(d)}`), h("p", { class: "muted" }, `${cur ? `今は「${cur}」です。` : ""}行き先を押して「決定」。2か所行く日は2つ押してください（休みは押すだけ）。`), box,
+    open(h("h2", {}, `${m.name}　${mdw(d)}`), cur && h("p", { class: "muted" }, `今の予定：${cur}`), h("p", { class: "how" }, "行き先を押して、下の「決定」を押す", h("br"), "2か所の日は、2つ押す"), box,
       field("リストにない行き先", free), err,
-      h("div", { class: "acts" }, btn("空にする", () => put(""), "danger"), btn("閉じる", close), ok));
+      ok, h("div", { class: "acts ends" }, btn("空にする", () => put(""), "danger"), btn("閉じる", close)));
   }
   function editEvent(d) {
     const old = data.events.find(e => e.date === d)?.text || "", t = h("input", { type: "text", maxlength: 30, value: old, placeholder: "例：会議" });
@@ -317,7 +320,7 @@
   // --- 設定 ---
   function setView() {
     const hidden = data.members.filter(m => m.active === false);
-    const swap = (l, i, j, t) => save(() => Store.put(t, [{ ...l[i], sort: l[j].sort }, { ...l[j], sort: l[i].sort }]));
+    const swap = (l, i, j, t) => save(() => Store.put(t, [{ ...l[i], sort: l[j].sort }, { ...l[j], sort: l[i].sort }]), `${l[i].name || l[i].label}を${j < i ? "上" : "下"}へ動かしました`, () => save(() => Store.put(t, [l[i], l[j]]), "元に戻しました"));
     const ms = members(), ps = places();
     const ud = (l, i, t, n) => [btn("↑", () => swap(l, i, i - 1, t), null, { disabled: i === 0, "aria-label": `${n}を上へ` }), btn("↓", () => swap(l, i, i + 1, t), null, { disabled: i === l.length - 1, "aria-label": `${n}を下へ` })];
     return [h("div", { class: "wrap" },

@@ -34,7 +34,10 @@
   const places = () => [...data.places].sort(bySort);
   const nextSort = l => Math.max(0, ...l.map(x => x.sort)) + 1;
   const val = (m, d) => data.entries.find(e => e.member_id === m && e.date === d)?.value || "";
-  const paint = v => { const p = data.places.find(x => x.label === v); return p ? { background: p.bg, color: p.fg } : v ? { background: "#fff", color: "#000" } : {}; };
+  const listed = v => data.places.some(p => p.label === v);
+  // 「A・B」のように現場をつないだ行き先なら [A, B] を返す。リストに1つの名前として登録された「A・B」は、AもBもリストにあるときだけ分ける
+  const pair = v => { const l = (v || "").split("・"); return l.length > 1 && l.every(x => x.trim()) && (!listed(v) || l.every(listed)) ? l : null; };
+  const paint = v => { const p = data.places.find(x => x.label === v), two = !p && pair(v); if (two?.length === 2) { const [a, b] = two.map(x => data.places.find(q => q.label === x)?.bg || "#fff"); return { background: `linear-gradient(90deg, ${a} 50%, ${b} 50%)`, color: "#000" }; } return p ? { background: p.bg, color: p.fg } : v ? { background: "#fff", color: "#000" } : {}; };
 
   function toast(msg, undo) {
     const t = $("toast"); clearTimeout(toast.t);
@@ -102,10 +105,33 @@
     const cur = val(m.id, d), free = h("input", { type: "text", maxlength: 20, placeholder: "例：神戸" });
     const write = v => v ? Store.put("entries", [{ member_id: m.id, date: d, value: v }]) : Store.del("entries", { member_id: [m.id], date: [d] });
     const put = v => { close(); save(() => write(v), `${m.name} ${md(d)}を${v ? `「${v}」にしました` : "空にしました"}`, () => save(() => write(cur), "元に戻しました")); };
-    open(h("h2", {}, `${m.name}　${mdw(d)}`),
-      h("div", { class: "places" }, places().map(p => btn(p.label, () => put(p.label), p.label === cur ? "on" : null, { style: paint(p.label) }))),
-      field("リストにない行き先", free),
-      h("div", { class: "acts" }, btn("空にする", () => put(""), "danger"), btn("閉じる", close), btn("入力した行き先にする", () => { const v = free.value.trim(); v ? put(v) : free.focus(); }, "main")));
+    const order = places().map(p => p.label), rank = v => order.includes(v) ? order.indexOf(v) : 999, box = h("div", {}), err = h("p", { class: "err", role: "alert" });
+    let two = !listed(cur) && pair(cur)?.length === 2, picked = two ? pair(cur) : [];
+    // 押した順に関係なく同じ名前にそろえる。リストに「A・B」があればその名前を使う
+    const join = l => { const [a, b] = [...l].sort((x, y) => rank(x) - rank(y) || x.localeCompare(y, "ja")); return listed(`${b}・${a}`) ? `${b}・${a}` : `${a}・${b}`; };
+    const pick = v => {
+      picked = picked.includes(v) ? picked.filter(x => x !== v) : [...picked, v];
+      picked.length === 2 ? put(join(picked)) : draw();
+    };
+    const addFree = () => {
+      const v = free.value.trim();
+      if (!v) return free.focus();
+      if (!two) return put(v);
+      err.textContent = v.includes("・") ? "現場は1つずつ入れてください" : v === "休み" ? "2現場の日に「休み」は入れられません" : picked.includes(v) ? "その現場はもう選んでいます" : picked.length > 1 ? "先に、外す現場を押してください" : "";
+      if (!err.textContent) { free.value = ""; pick(v); }
+    };
+    const mode = (on, t) => btn(t, () => { two = on; picked = []; err.textContent = ""; draw(); }, on === two ? "main" : null, { "aria-pressed": String(on === two) });
+    const draw = () => box.replaceChildren(...[
+      h("div", { class: "row" }, mode(false, "1現場"), mode(true, "2現場")),
+      two && h("p", { class: "muted", role: "status" }, picked.length === 1 ? `「${picked[0]}」と、もう1つ選んでください` : picked.length ? "変えるときは、外す現場を押してください" : "行く現場を2つ選んでください"),
+      h("div", { class: "places" }, places().filter(p => !two || (p.label !== "休み" && !pair(p.label))).map(p => {
+        const on = two ? picked.includes(p.label) : p.label === cur;
+        return btn(p.label, () => two ? pick(p.label) : put(p.label), on ? "on" : null, { style: paint(p.label), "aria-pressed": String(on) });
+      }), two && picked.filter(v => !order.includes(v)).map(v => btn(v, () => pick(v), "on", { style: paint(v), "aria-pressed": "true" }))),
+      field(two ? "リストにない現場" : "リストにない行き先", free), err,
+      h("div", { class: "acts" }, btn("空にする", () => put(""), "danger"), btn("閉じる", close), btn(two ? "入力した現場を選ぶ" : "入力した行き先にする", addFree, "main"))].filter(Boolean));
+    draw();
+    open(h("h2", {}, `${m.name}　${mdw(d)}`), box);
   }
   function editEvent(d) {
     const old = data.events.find(e => e.date === d)?.text || "", t = h("input", { type: "text", maxlength: 30, value: old, placeholder: "例：会議" });
@@ -172,7 +198,7 @@
     const zero = () => ({ plan: 0, 出勤: 0, 遅刻: 0, 早退: 0, 休み: 0, none: 0 });
     const t0 = today(), nm = new Map(data.members.map(m => [m.id, m.name])), sites = new Map(), all = zero();
     // 「A・B」のように2つの現場を合わせた行き先は、AとBの両方に数える（全体の合計では1回だけ）
-    const labels = new Set(data.places.map(p => p.label)), parts = v => { const l = v.split("・"); return l.every(x => labels.has(x)) ? l : [v]; };
+    const parts = v => pair(v) || [v];
     const at = (site, name) => {
       if (!sites.has(site)) sites.set(site, new Map());
       const g = sites.get(site);

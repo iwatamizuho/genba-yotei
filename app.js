@@ -163,7 +163,7 @@
       h("div", { class: "wrap" },
         (ev || ns.length) ? h("div", { class: "card" }, h("h2", {}, "この日の予定"), ev && h("div", { class: "row" }, ev), ns.map(n => h("div", { class: "row" }, h("span", { class: "t" }, n.text)))) : null,
         groups(day).map(([v, ms]) => h("section", { class: "card" },
-          h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "未入力"}　${num(ms.reduce((t, m) => t + share(val(m.id, day)), 0))}件`),
+          h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "予定なし"}　${num(ms.reduce((t, m) => t + share(val(m.id, day)), 0))}人`),
           h("div", { class: "in" }, ms.map(m => btn(share(val(m.id, day)) < 1 ? `${m.name}（${num(share(val(m.id, day)))}）` : m.name, () => editEntry(m, day), "name"))))))];
   }
 
@@ -198,8 +198,8 @@
     const exRow = (e, v) => h("div", { class: "row att" }, h("span", { class: "t" }, h("b", {}, e.name), h("span", { class: "muted" }, "　その他"), also(e.place, v)), picks(e.name, OPT, e.status, v => setEx(e, v)), btn("修正", () => editExtra(e), null, { "aria-label": `${e.name}を修正` }));
     return [h("div", { class: "bar" }, btn("◀ 前日", () => mv(add(day, -1))), h("span", { class: "period" }, `${mdw(day)}${day === today() ? " 今日" : ""}`), btn("翌日 ▶", () => mv(add(day, 1)))),
       h("div", { class: "wrap" }, h("section", { class: "card" }, h("h2", {}, "全体"), tally(OPT, [...here.map(m => [get(m), 1]), ...ex.map(e => [e.status, 1])])),
-        gs.map(([v, ms, xs]) => h("section", { class: "card" }, h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "予定なし"}　${size(ms, xs)}件`), tally(OPT, [...ms.map(m => [get(m), w(m)]), ...xs.map(e => [e.status, share(e.place)])]),
-          ms.map(m => h("div", { class: "row att" }, h("span", { class: "t" }, h("b", {}, m.name), also(val(m.id, day), v)), picks(m.name, OPT, get(m), x => set(m, x)))), xs.map(e => exRow(e, v)),
+        gs.map(([v, ms, xs]) => h("section", { class: "card" }, h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "予定なし"}　${size(ms, xs)}人`), tally(OPT, [...ms.map(m => [get(m), w(m)]), ...xs.map(e => [e.status, share(e.place)])]),
+          ms.map(m => h("div", { class: `row att${w(m) === 1 ? " one" : ""}` }, h("span", { class: "t" }, h("b", {}, m.name), also(val(m.id, day), v)), picks(m.name, OPT, get(m), x => set(m, x)))), xs.map(e => exRow(e, v)),
           v && v !== "休み" && h("div", { class: "row" }, btn("＋ その他の人を入れる", () => editExtra(null, v), null, { "aria-label": `${v}にその他の人を入れる` })))),
         h("section", { class: "card" }, h("h3", { style: { background: "#eceff3" } }, "上にない現場・現場が未定の人"), ex.filter(e => !e.place).map(e => exRow(e, "")),
           h("div", { class: "row" }, btn("＋ 名前を入れる", () => editExtra(null, "")))))];
@@ -240,18 +240,19 @@
     const order = places().map(p => p.label), rank = v => order.includes(v) ? order.indexOf(v) : 999;
     const { sites, all } = report(data.rep), l = [...sites].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0], "ja"));
     const total = g => [...g.values()].reduce((t, c) => { for (const k in c) t[k] = (t[k] || 0) + c[k]; return t; }, {});
-    const line = c => h("div", { class: "row tally" }, [["出勤", c.出勤], ["遅刻", c.遅刻], ["早退", c.早退], ["休み", c.休み], ["未入力", c.none]].map(([t, v]) => h("span", {}, `${t} `, h("b", {}, num(v)))));
+    const line = c => h("div", { class: "row tally" }, [["出勤", c.出勤], ["休み", c.休み], ["遅刻", c.遅刻], ["早退", c.早退], ["未入力", c.none]].map(([t, v]) => h("span", {}, `${t} `, h("b", {}, num(v)))));
     const ds = [...data.rep.entries.filter(r => r.date <= today()), ...data.rep.attendance, ...data.rep.extras].map(r => r.date).sort();
     const ymd = d => `${+d.slice(0, 4)}/${md(d)}`, period = ds.length ? `${ymd(ds[0])}～${ymd(ds.at(-1))}` : "";
-    return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "「のべ」は人数×日数です（1人が3日出たら3）。遅刻・早退も出た数に入れます。未入力は今日までの分です。2つの現場へ行く日は、それぞれの現場に0.5ずつ数えます。"),
+    return [bar, h("div", { class: "wrap" },
       !l.length && h("p", {}, sumAll ? "予定と出欠はまだありません。" : "この月の予定と出欠はまだありません。"),
-      l.length > 0 && h("section", { class: "card" }, h("h2", {}, `全現場の合計　出た人 のべ${num(came(all))}`), sumAll && h("div", { class: "row muted" }, period), line(all)),
+      l.length > 0 && h("section", { class: "card" }, h("h2", {}, `全現場の合計　出た日数 ${num(came(all))}日`), sumAll && h("div", { class: "row muted" }, period), line(all)),
       l.map(([v, g]) => {
         const t = total(g), open = openSite === v;
-        return h("section", { class: "card" }, h("h3", { style: order.includes(v) ? paint(v) : { background: "#eceff3" } }, `${v}　出た人 のべ${num(came(t))}`), line(t),
+        return h("section", { class: "card" }, h("h3", { style: order.includes(v) ? paint(v) : { background: "#eceff3" } }, `${v}　出た日数 ${num(came(t))}日`), line(t),
           h("div", { class: "row" }, btn(open ? "閉じる" : "名前ごとに見る", () => { openSite = open ? null : v; render(); }, null, { "aria-expanded": String(open) })),
           open && [...g].sort((a, b) => came(b[1]) - came(a[1]) || b[1].plan - a[1].plan).map(([name, c]) => h("div", { class: "row" }, h("b", { class: "t" }, name), h("span", {}, `出た日 ${num(came(c))}日`))));
-      }))];
+      }),
+      l.length > 0 && h("p", { class: "muted" }, "「出た日数」は、みんなの出た日を足した数です（2人が3日ずつ出たら6日）。遅刻と早退も入ります。", h("br"), "2か所の日は、それぞれの現場に0.5日ずつ数えます。", h("br"), "「未入力」は、今日までで出欠を押していない数です。"))];
   }
   function editExtra(e, site) {
     const on = e?.date || day, t = h("input", { type: "text", maxlength: 40, value: e?.name || "", list: "names", placeholder: "名前を入力", autocomplete: "off" }),
@@ -276,7 +277,7 @@
       };
       return h("section", { class: "card" }, h("h2", {}, `${mdw(x.date)}　${x.title}`), x.memo && h("div", { class: "row" }, h("span", { class: "t" }, x.memo)), tally(OPT, members().map(m => [get(m), 1])),
         h("div", { class: "row" }, btn(open ? "閉じる" : "返事を見る・入れる", () => { openMeet = open ? null : x.id; render(); }, open ? null : "main", { "aria-expanded": String(open) }), btn("行事を修正", () => editMeet(x))),
-        open && members().map(m => h("div", { class: "row att" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), v => set(m, v)))));
+        open && members().map(m => h("div", { class: "row att one" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), v => set(m, v)))));
     };
     const next = l.filter(x => x.date >= t0), past = l.filter(x => x.date < t0).reverse();
     return [h("div", { class: "wrap" }, h("p", {}, btn("＋ 行事を追加", () => editMeet(), "main")), next.map(card),

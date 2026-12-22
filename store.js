@@ -1,7 +1,8 @@
 // データの読み書き。お試し（端末内）とクラウド（共有）を同じ形で扱う。
 (() => {
   const cfg = window.YOTEI_CONFIG || {};
-  const PK = { members: ["id"], places: ["label"], entries: ["member_id", "date"], events: ["date"], notes: ["id"] };
+  const PK = { members: ["id"], places: ["label"], entries: ["member_id", "date"], events: ["date"], notes: ["id"],
+    attendance: ["member_id", "date"], meetings: ["id"], rsvps: ["meeting_id", "member_id"] };
   const inRange = (r, a, b) => r.date >= a && r.date <= b;
 
   // --- お試しモード ---
@@ -11,11 +12,16 @@
     signedIn: () => true,
     read() {
       const s = localStorage.getItem(LS);
-      return s ? JSON.parse(s) : structuredClone(window.YOTEI_SEED || { members: [], places: [], entries: [], events: [], notes: [] });
+      return { ...Object.fromEntries(Object.keys(PK).map(t => [t, []])), ...(s ? JSON.parse(s) : structuredClone(window.YOTEI_SEED || {})) };
     },
     async load(a, b) {
       const d = this.read();
       return { ...d, entries: d.entries.filter(r => inRange(r, a, b)), events: d.events.filter(r => inRange(r, a, b)) };
+    },
+    // 出欠：その日の出勤と、since 以降の行事・返事
+    async loadAtt(day, since) {
+      const d = this.read(), meetings = d.meetings.filter(m => m.date >= since);
+      return { attendance: d.attendance.filter(r => r.date === day), meetings, rsvps: d.rsvps.filter(r => meetings.some(m => m.id === r.meeting_id)) };
     },
     async put(t, rows) {
       const d = this.read(), key = r => JSON.stringify(PK[t].map(k => r[k]));
@@ -68,6 +74,12 @@
       const [members, places, entries, events, notes] = await Promise.all([
         g("members?select=*"), g("places?select=*"), g(`entries?select=member_id,date,value&${rng}`), g(`events?select=date,text&${rng}`), g("notes?select=*")]);
       return { members, places, entries, events, notes };
+    },
+    async loadAtt(day, since) {
+      const g = p => api(p).then(r => r.json());
+      const [attendance, meetings] = await Promise.all([g(`attendance?select=member_id,date,status&date=eq.${day}`), g(`meetings?select=id,title,date,memo&date=gte.${since}`)]);
+      const rsvps = meetings.length ? await g(`rsvps?select=meeting_id,member_id,answer&meeting_id=in.(${meetings.map(m => encodeURIComponent(`"${m.id}"`)).join(",")})`) : [];
+      return { attendance, meetings, rsvps };
     },
     put: (t, rows) => api(`${t}?on_conflict=${PK[t].join(",")}`, { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows) }),
     del(t, where) {

@@ -26,7 +26,7 @@
   const dayCls = s => [wd(s) === 6 && "sat", wd(s) === 0 && "sun", s === today() && "today"].filter(Boolean).join(" ") || null;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
-  let tab = innerWidth < 600 ? "day" : "grid", start = today(), day = today(), data = null, seq = 0;
+  let tab = innerWidth < 600 ? "day" : "grid", start = today(), day = today(), data = null, seq = 0, attMode = "daily", openMeet = null;
   const bySort = (a, b) => a.sort - b.sort;
   const members = () => data.members.filter(m => m.active !== false).sort(bySort);
   const places = () => [...data.places].sort(bySort);
@@ -46,9 +46,10 @@
   }
   async function load() {
     const my = ++seq;
-    const [a, b] = tab === "day" ? [day, day] : [start, add(start, DAYS - 1)];
+    const [a, b] = tab === "day" || tab === "att" ? [day, day] : [start, add(start, DAYS - 1)];
     try {
-      const d = await Store.load(a, b);
+      const [base, att] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}]);
+      const d = { ...base, ...att };
       if (my !== seq) return;
       const changed = JSON.stringify(d) !== JSON.stringify(data);
       const err = $("status").textContent.startsWith("⚠");
@@ -69,11 +70,12 @@
   dlg.addEventListener("click", e => { if (e.target === dlg) close(); });
   function go(t) { tab = t; main.replaceChildren(); load(); }
   function render() {
-    $("tabs").replaceChildren(...[["day", "今日"], ["grid", "予定表"], ["notes", "連絡"], ["set", "設定"]].map(([k, t]) =>
-      btn(t, () => { if (k === "day") day = today(); go(k); }, null, { "aria-current": k === tab ? "page" : null })));
-    const w = main.querySelector(".gridwrap"), pos = w && [w.scrollLeft, w.scrollTop];
-    main.replaceChildren(...{ day: dayView, grid: gridView, notes: notesView, set: setView }[tab]());
+    $("tabs").replaceChildren(...[["day", "今日"], ["grid", "予定表"], ["att", "出欠"], ["notes", "連絡"], ["set", "設定"]].map(([k, t]) =>
+      btn(t, () => { if (k === "day" || k === "att") day = today(); go(k); }, null, { "aria-current": k === tab ? "page" : null })));
+    const w = main.querySelector(".gridwrap"), pos = w && [w.scrollLeft, w.scrollTop], top = main.scrollTop;
+    main.replaceChildren(...{ day: dayView, grid: gridView, att: attView, notes: notesView, set: setView }[tab]());
     const n = main.querySelector(".gridwrap"); if (n && pos) [n.scrollLeft, n.scrollTop] = pos;
+    main.scrollTop = top;
   }
 
   // --- 予定表 ---
@@ -124,18 +126,80 @@
       h("div", { class: "acts" }, btn("閉じる", close), btn("保存", () => { const v = t.value.trim(); close(); save(() => w(v), "行事を保存しました", () => save(() => w(old), "元に戻しました")); }, "main")));
   }
 
+  // その日の行き先ごとに人をまとめる。現場 → 休み → 予定なし の順
+  function groups(d) {
+    const g = new Map(), order = places().map(p => p.label);
+    members().forEach(m => { const v = val(m.id, d); g.set(v, [...(g.get(v) || []), m]); });
+    const rank = v => v === "" ? 1e4 : v === "休み" ? 9e3 : order.includes(v) ? order.indexOf(v) : 5e3;
+    return [...g].sort((a, b) => rank(a[0]) - rank(b[0]));
+  }
+
   // --- 今日（行き先ごと） ---
   function dayView() {
-    const mv = d => { day = d; load(); }, g = new Map();
-    members().forEach(m => { const v = val(m.id, day); g.set(v, [...(g.get(v) || []), m]); });
-    const order = places().map(p => p.label), rank = v => v === "" ? 1e4 : v === "休み" ? 9e3 : order.includes(v) ? order.indexOf(v) : 5e3;
+    const mv = d => { day = d; load(); };
     const ev = data.events.find(e => e.date === day)?.text, ns = data.notes.filter(n => n.kind === "sched" && n.date === day);
     return [h("div", { class: "bar" }, btn("◀ 前日", () => mv(add(day, -1))), h("span", { class: "period" }, `${mdw(day)}${day === today() ? " 今日" : ""}`), btn("翌日 ▶", () => mv(add(day, 1)))),
       h("div", { class: "wrap" },
         (ev || ns.length) ? h("div", { class: "card" }, h("h2", {}, "この日の予定"), ev && h("div", { class: "row" }, ev), ns.map(n => h("div", { class: "row" }, h("span", { class: "t" }, n.text)))) : null,
-        [...g].sort((a, b) => rank(a[0]) - rank(b[0])).map(([v, ms]) => h("section", { class: "card" },
+        groups(day).map(([v, ms]) => h("section", { class: "card" },
           h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "未入力"}　${ms.length}件`),
           h("div", { class: "in" }, ms.map(m => btn(m.name, () => editEntry(m, day), "name"))))))];
+  }
+
+  // --- 出欠 ---
+  const COLOR = { 出勤: "ok", 出席: "ok", 休み: "ng", 欠席: "ng", 遅刻: "mid", 早退: "mid" };
+  // 選択ボタン。選んであるものをもう一度押すと未入力に戻る。
+  const picks = (name, opts, cur, set) => h("div", { class: "picks", role: "group", "aria-label": name }, opts.map(o =>
+    btn(o, () => set(o === cur ? "" : o), o === cur ? COLOR[o] : null, { "aria-pressed": String(o === cur), "aria-label": `${name} ${o}` })));
+  const tally = (opts, get, who = members()) => {
+    const l = who.map(get);
+    return h("div", { class: "row tally" }, [...opts.map(o => [o, l.filter(v => v === o).length]), ["未入力", l.filter(v => !v).length]].map(([t, n]) => h("span", {}, `${t} `, h("b", {}, String(n)))));
+  };
+  function attView() {
+    const sw = (k, t) => btn(t, () => { attMode = k; render(); }, k === attMode ? "main" : null, { "aria-pressed": String(k === attMode) });
+    return [h("div", { class: "bar" }, sw("daily", "毎日の出勤"), sw("meet", "行事の参加")), ...(attMode === "daily" ? dailyView() : meetView())];
+  }
+  function dailyView() {
+    const OPT = ["出勤", "休み", "遅刻", "早退"], mv = d => { day = d; load(); }, on = day;
+    const get = m => data.attendance.find(r => r.member_id === m.id)?.status || "";
+    const set = (m, v) => {
+      const old = get(m), w = x => x ? Store.put("attendance", [{ member_id: m.id, date: on, status: x }]) : Store.del("attendance", { member_id: [m.id], date: [on] });
+      save(() => w(v), `${m.name} ${md(on)}を${v ? `「${v}」にしました` : "未入力に戻しました"}`, () => save(() => w(old), "元に戻しました"));
+    };
+    return [h("div", { class: "bar" }, btn("◀ 前日", () => mv(add(day, -1))), h("span", { class: "period" }, `${mdw(day)}${day === today() ? " 今日" : ""}`), btn("翌日 ▶", () => mv(add(day, 1)))),
+      h("div", { class: "wrap" }, h("section", { class: "card" }, h("h2", {}, "全体"), tally(OPT, get)),
+        groups(day).map(([v, ms]) => h("section", { class: "card" }, h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "予定なし"}　${ms.length}件`), tally(OPT, get, ms),
+          ms.map(m => h("div", { class: "row att" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), x => set(m, x)))))))];
+  }
+  function meetView() {
+    const OPT = ["出席", "欠席"], l = [...data.meetings].sort((a, b) => a.date.localeCompare(b.date)), t0 = today();
+    const card = x => {
+      const get = m => data.rsvps.find(r => r.meeting_id === x.id && r.member_id === m.id)?.answer || "", open = openMeet === x.id;
+      const set = (m, v) => {
+        const old = get(m), w = a => a ? Store.put("rsvps", [{ meeting_id: x.id, member_id: m.id, answer: a }]) : Store.del("rsvps", { meeting_id: [x.id], member_id: [m.id] });
+        save(() => w(v), `${m.name}を${v ? `「${v}」にしました` : "未入力に戻しました"}`, () => save(() => w(old), "元に戻しました"));
+      };
+      return h("section", { class: "card" }, h("h2", {}, `${mdw(x.date)}　${x.title}`), x.memo && h("div", { class: "row" }, h("span", { class: "t" }, x.memo)), tally(OPT, get),
+        h("div", { class: "row" }, btn(open ? "閉じる" : "返事を見る・入れる", () => { openMeet = open ? null : x.id; render(); }, open ? null : "main", { "aria-expanded": String(open) }), btn("行事を直す", () => editMeet(x))),
+        open && members().map(m => h("div", { class: "row att" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), v => set(m, v)))));
+    };
+    const next = l.filter(x => x.date >= t0), past = l.filter(x => x.date < t0).reverse();
+    return [h("div", { class: "wrap" }, h("p", {}, btn("＋ 行事を追加", () => editMeet(), "main")), next.map(card),
+      !next.length && h("p", { class: "muted" }, "これからの行事はまだありません。「＋ 行事を追加」から登録してください。"),
+      past.length > 0 && h("h2", {}, "終わった行事（60日以内）"), past.map(card))];
+  }
+  function editMeet(x) {
+    const t = h("input", { type: "text", maxlength: 60, value: x?.title || "", placeholder: "例：1月会議" }), dt = h("input", { type: "date", value: x?.date || today() }),
+      memo = h("input", { type: "text", maxlength: 200, value: x?.memo || "", placeholder: "例：18:00 事務所" }), err = h("p", { class: "err", role: "alert" });
+    const ask = () => open(h("h2", {}, "行事を削除しますか？"), h("p", {}, `「${x.title}」と、入っている返事がすべて消えます。元に戻せません。`),
+      h("div", { class: "acts" }, btn("やめる", close), btn("削除する", () => { close(); save(() => Store.del("meetings", { id: [x.id] }), "行事を削除しました"); }, "danger")));
+    open(h("h2", {}, x ? "行事を直す" : "行事を追加"), field("行事の名前", t), field("日付", dt), field("時間・場所など（なくてもよい）", memo), err,
+      h("div", { class: "acts" }, x && btn("削除", ask, "danger"), btn("閉じる", close), btn("保存", () => {
+        const title = t.value.trim();
+        if (!title || !dt.value) { err.textContent = "行事の名前と日付を入れてください"; return; }
+        const id = x?.id || uid(); if (!x) openMeet = id;
+        close(); save(() => Store.put("meetings", [{ id, title, date: dt.value, memo: memo.value.trim() }]), "保存しました");
+      }, "main")));
   }
 
   // --- 連絡 ---

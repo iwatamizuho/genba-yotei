@@ -128,13 +128,13 @@
   function dayView() {
     const mv = d => { day = d; load(); }, g = new Map();
     members().forEach(m => { const v = val(m.id, day); g.set(v, [...(g.get(v) || []), m]); });
-    const order = places().map(p => p.label), rank = v => v === "" ? 1e4 : v === "×" ? 9e3 : order.includes(v) ? order.indexOf(v) : 5e3;
+    const order = places().map(p => p.label), rank = v => v === "" ? 1e4 : v === "休み" ? 9e3 : order.includes(v) ? order.indexOf(v) : 5e3;
     const ev = data.events.find(e => e.date === day)?.text, ns = data.notes.filter(n => n.kind === "sched" && n.date === day);
     return [h("div", { class: "bar" }, btn("◀ 前日", () => mv(add(day, -1))), h("span", { class: "period" }, `${mdw(day)}${day === today() ? " 今日" : ""}`), btn("翌日 ▶", () => mv(add(day, 1)))),
       h("div", { class: "wrap" },
         (ev || ns.length) ? h("div", { class: "card" }, h("h2", {}, "この日の予定"), ev && h("div", { class: "row" }, ev), ns.map(n => h("div", { class: "row" }, h("span", { class: "t" }, n.text)))) : null,
         [...g].sort((a, b) => rank(a[0]) - rank(b[0])).map(([v, ms]) => h("section", { class: "card" },
-          h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v === "×" ? "× 休み" : v || "未入力"}　${ms.length}件`),
+          h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "未入力"}　${ms.length}件`),
           h("div", { class: "in" }, ms.map(m => btn(m.name, () => editEntry(m, day), "name"))))))];
   }
 

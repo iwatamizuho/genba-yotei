@@ -23,6 +23,10 @@
       const d = this.read(), meetings = d.meetings.filter(m => m.date >= since);
       return { attendance: d.attendance.filter(r => r.date === day), extras: d.extras.filter(r => r.date === day), meetings, rsvps: d.rsvps.filter(r => meetings.some(m => m.id === r.meeting_id)) };
     },
+    async loadReport(a, b) {
+      const d = this.read();
+      return Object.fromEntries(["entries", "attendance", "extras"].map(t => [t, d[t].filter(r => inRange(r, a, b))]));
+    },
     async put(t, rows) {
       const d = this.read(), key = r => JSON.stringify(PK[t].map(k => r[k]));
       const m = new Map(d[t].map(r => [key(r), r]));
@@ -80,6 +84,19 @@
       const [attendance, extras, meetings] = await Promise.all([g(`attendance?select=member_id,date,status&date=eq.${day}`), g(`extras?select=id,date,name,place,status&date=eq.${day}`), g(`meetings?select=id,title,date,memo&date=gte.${since}`)]);
       const rsvps = meetings.length ? await g(`rsvps?select=meeting_id,member_id,answer&meeting_id=in.(${meetings.map(m => encodeURIComponent(`"${m.id}"`)).join(",")})`) : [];
       return { attendance, extras, meetings, rsvps };
+    },
+    // 集計用。一度に1000件までしか返らないので、続きがある間くり返し取る
+    async loadReport(a, b) {
+      const all = async (t, order) => {
+        const out = [];
+        for (;;) {
+          const l = await (await api(`${t}?select=*&date=gte.${a}&date=lte.${b}&order=${order}&limit=1000&offset=${out.length}`)).json();
+          out.push(...l);
+          if (l.length < 1000) return out;
+        }
+      };
+      const [entries, attendance, extras] = await Promise.all([all("entries", "date,member_id"), all("attendance", "date,member_id"), all("extras", "id")]);
+      return { entries, attendance, extras };
     },
     put: (t, rows) => api(`${t}?on_conflict=${PK[t].join(",")}`, { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows) }),
     del(t, where) {

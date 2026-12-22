@@ -24,9 +24,11 @@
   const mdw = s => `${md(s)}（${W[wd(s)]}）`;
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   const dayCls = s => [wd(s) === 6 && "sat", wd(s) === 0 && "sun", s === today() && "today"].filter(Boolean).join(" ") || null;
+  const monthEnd = m => { const [y, n] = m.split("-").map(Number); return new Date(Date.UTC(y, n, 0)).toISOString().slice(0, 10); };
+  const monthAdd = (m, k) => { const [y, n] = m.split("-").map(Number); return new Date(Date.UTC(y, n - 1 + k, 1)).toISOString().slice(0, 7); };
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
-  let tab = innerWidth < 600 ? "day" : "grid", start = today(), day = today(), data = null, seq = 0, attMode = "daily", openMeet = null;
+  let tab = innerWidth < 600 ? "day" : "grid", start = today(), day = today(), data = null, seq = 0, attMode = "daily", openMeet = null, month = today().slice(0, 7), openSite = null;
   const bySort = (a, b) => a.sort - b.sort;
   const members = () => data.members.filter(m => m.active !== false).sort(bySort);
   const places = () => [...data.places].sort(bySort);
@@ -48,8 +50,9 @@
     const my = ++seq;
     const [a, b] = tab === "day" || tab === "att" ? [day, day] : [start, add(start, DAYS - 1)];
     try {
-      const [base, att] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}]);
-      const d = { ...base, ...att };
+      const sum = tab === "att" && attMode === "sum", m = month;
+      const [base, att, rep] = await Promise.all([Store.load(a, b), tab === "att" ? Store.loadAtt(day, add(today(), -60)) : {}, sum ? Store.loadReport(`${m}-01`, monthEnd(m)) : null]);
+      const d = { ...base, ...att, ...(rep && { rep: { month: m, ...rep } }) };
       if (my !== seq) return;
       const changed = JSON.stringify(d) !== JSON.stringify(data);
       const err = $("status").textContent.startsWith("⚠");
@@ -141,8 +144,8 @@
     return h("div", { class: "row tally" }, [...opts.map(o => [o, l.filter(v => v === o).length]), ["未入力", l.filter(v => !v).length]].map(([t, n]) => h("span", {}, `${t} `, h("b", {}, String(n)))));
   };
   function attView() {
-    const sw = (k, t) => btn(t, () => { attMode = k; render(); }, k === attMode ? "main" : null, { "aria-pressed": String(k === attMode) });
-    return [h("div", { class: "bar" }, sw("daily", "毎日の出勤"), sw("meet", "行事の参加")), ...(attMode === "daily" ? dailyView() : meetView())];
+    const sw = (k, t) => btn(t, () => { attMode = k; render(); if (k === "sum") load(); }, k === attMode ? "main" : null, { "aria-pressed": String(k === attMode) });
+    return [h("div", { class: "bar" }, sw("daily", "毎日の出勤"), sw("meet", "行事の参加"), sw("sum", "現場ごとの集計")), ...{ daily: dailyView, meet: meetView, sum: sumView }[attMode]()];
   }
   function dailyView() {
     const OPT = ["出勤", "休み", "遅刻", "早退"], mv = d => { day = d; load(); }, on = day;
@@ -163,6 +166,48 @@
           v && v !== "休み" && h("div", { class: "row" }, btn("＋ その他の人を入れる", () => editExtra(null, v), null, { "aria-label": `${v}にその他の人を入れる` })))),
         h("section", { class: "card" }, h("h3", { style: { background: "#eceff3" } }, "上にない現場・現場が未定の人"), ex.filter(e => !e.place).map(exRow),
           h("div", { class: "row" }, btn("＋ 名前を入れる", () => editExtra(null, "")))))];
+  }
+  // 現場ごと・名前ごとに日数を数える。「その他」に入れた日は、元の予定ではなく入れた現場で数える。
+  function report(r) {
+    const t0 = today(), nm = new Map(data.members.map(m => [m.id, m.name])), sites = new Map();
+    const at = (site, name) => {
+      if (!sites.has(site)) sites.set(site, new Map());
+      const g = sites.get(site);
+      if (!g.has(name)) g.set(name, { plan: 0, 出勤: 0, 遅刻: 0, 早退: 0, 休み: 0, none: 0 });
+      return g.get(name);
+    };
+    const key = (d, n) => `${d}|${n}`, moved = new Set(r.extras.map(e => key(e.date, e.name)));
+    const st = new Map(r.attendance.map(x => [key(x.date, x.member_id), x.status]));
+    r.entries.forEach(e => {
+      const k = key(e.date, e.member_id), s = st.get(k), n = nm.get(e.member_id);
+      st.delete(k);
+      if (moved.has(key(e.date, n)) || (e.value === "休み" && (!s || s === "休み"))) return;
+      const c = at(e.value === "休み" ? "休みの予定だった日" : e.value, n);
+      if (e.value !== "休み") c.plan++;
+      if (s) c[s]++; else if (e.date <= t0) c.none++;
+    });
+    // 予定が入っていない日につけた出欠
+    st.forEach((s, k) => { const [d, id] = k.split("|"), n = nm.get(id); if (!moved.has(key(d, n))) at("予定なし", n)[s]++; });
+    r.extras.forEach(e => { const c = at(e.place || "現場未定", e.name); e.status ? c[e.status]++ : c.none++; });
+    return sites;
+  }
+  const came = c => c.出勤 + c.遅刻 + c.早退;
+  function sumView() {
+    const mv = k => { month = monthAdd(month, k); openSite = null; render(); load(); }, [y, n] = month.split("-").map(Number);
+    const bar = h("div", { class: "bar" }, btn("◀ 前の月", () => mv(-1)), h("span", { class: "period" }, `${y}年${n}月`), btn("次の月 ▶", () => mv(1)));
+    if (data.rep?.month !== month) return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "集計しています…"))];
+    const order = places().map(p => p.label), rank = v => order.includes(v) ? order.indexOf(v) : 999;
+    const l = [...report(data.rep)].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0], "ja"));
+    const total = g => [...g.values()].reduce((t, c) => { for (const k in c) t[k] = (t[k] || 0) + c[k]; return t; }, {});
+    const line = c => h("div", { class: "row tally" }, [["予定", c.plan], ["出勤", c.出勤], ["遅刻", c.遅刻], ["早退", c.早退], ["休み", c.休み], ["未入力", c.none]].map(([t, v]) => h("span", {}, `${t} `, h("b", {}, String(v)))));
+    return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "「のべ」は人数×日数です（1人が3日出たら3）。遅刻・早退も出た数に入れます。未入力は今日までの分です。"),
+      !l.length && h("p", {}, "この月の予定と出欠はまだありません。"),
+      l.map(([v, g]) => {
+        const t = total(g), open = openSite === v;
+        return h("section", { class: "card" }, h("h3", { style: order.includes(v) ? paint(v) : { background: "#eceff3" } }, `${v}　出た人 のべ${came(t)}`), line(t),
+          h("div", { class: "row" }, btn(open ? "閉じる" : "名前ごとに見る", () => { openSite = open ? null : v; render(); }, null, { "aria-expanded": String(open) })),
+          open && [...g].sort((a, b) => came(b[1]) - came(a[1]) || b[1].plan - a[1].plan).map(([name, c]) => h("div", { class: "row" }, h("b", { class: "t" }, name), h("span", {}, `出た日 ${came(c)}日`), h("span", { class: "muted" }, `予定 ${c.plan}日`))));
+      }))];
   }
   function editExtra(e, site) {
     const on = e?.date || day, t = h("input", { type: "text", maxlength: 40, value: e?.name || "", list: "names", placeholder: "名前を入力", autocomplete: "off" }),

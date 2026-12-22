@@ -170,7 +170,7 @@
     const ex = [...data.extras].sort((a, b) => a.name.localeCompare(b.name, "ja")), moved = m => ex.some(e => e.name === m.name);
     const gs = groups(day, ex.map(e => e.place).filter(Boolean)).map(([v, ms]) => [v, ms.filter(m => !moved(m)), v ? ex.filter(e => e.place === v) : []]).filter(([, ms, xs]) => ms.length + xs.length), here = members().filter(m => !moved(m));
     const setEx = (e, v) => save(() => Store.put("extras", [{ ...e, status: v }]), `${e.name} ${md(on)}を${v ? `「${v}」にしました` : "未入力に戻しました"}`, () => save(() => Store.put("extras", [e]), "元に戻しました"));
-    const exRow = e => h("div", { class: "row att" }, h("span", { class: "t" }, h("b", {}, e.name), h("span", { class: "muted" }, "　その他")), picks(e.name, OPT, e.status, v => setEx(e, v)), btn("直す", () => editExtra(e), null, { "aria-label": `${e.name}を直す` }));
+    const exRow = e => h("div", { class: "row att" }, h("span", { class: "t" }, h("b", {}, e.name), h("span", { class: "muted" }, "　その他")), picks(e.name, OPT, e.status, v => setEx(e, v)), btn("修正", () => editExtra(e), null, { "aria-label": `${e.name}を修正` }));
     return [h("div", { class: "bar" }, btn("◀ 前日", () => mv(add(day, -1))), h("span", { class: "period" }, `${mdw(day)}${day === today() ? " 今日" : ""}`), btn("翌日 ▶", () => mv(add(day, 1)))),
       h("div", { class: "wrap" }, h("section", { class: "card" }, h("h2", {}, "全体"), tally(OPT, [...here.map(get), ...ex.map(e => e.status)])),
         gs.map(([v, ms, xs]) => h("section", { class: "card" }, h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "予定なし"}　${ms.length + xs.length}件`), tally(OPT, [...ms.map(get), ...xs.map(e => e.status)]),
@@ -188,7 +188,7 @@
         btn("保存", () => {
           const name = t.value.trim();
           if (!name) { err.textContent = "名前を入れてください"; return; }
-          if (data.extras.some(x => x.name === name && x.id !== e?.id)) { err.textContent = "この日の「その他」に、同じ名前がもうあります。その人の「直す」から現場を変えられます"; return; }
+          if (data.extras.some(x => x.name === name && x.id !== e?.id)) { err.textContent = "この日の「その他」に、同じ名前がもうあります。その人の「修正」から現場を変えられます"; return; }
           close(); save(() => Store.put("extras", [{ id: e?.id || uid(), date: on, name, place: pl.value.trim(), status: e ? e.status : "出勤" }]), e ? "保存しました" : `${name}を${pl.value.trim() || "現場未定"}に「出勤」で入れました`);
         }, "main")));
   }
@@ -201,7 +201,7 @@
         save(() => w(v), `${m.name}を${v ? `「${v}」にしました` : "未入力に戻しました"}`, () => save(() => w(old), "元に戻しました"));
       };
       return h("section", { class: "card" }, h("h2", {}, `${mdw(x.date)}　${x.title}`), x.memo && h("div", { class: "row" }, h("span", { class: "t" }, x.memo)), tally(OPT, members().map(get)),
-        h("div", { class: "row" }, btn(open ? "閉じる" : "返事を見る・入れる", () => { openMeet = open ? null : x.id; render(); }, open ? null : "main", { "aria-expanded": String(open) }), btn("行事を直す", () => editMeet(x))),
+        h("div", { class: "row" }, btn(open ? "閉じる" : "返事を見る・入れる", () => { openMeet = open ? null : x.id; render(); }, open ? null : "main", { "aria-expanded": String(open) }), btn("行事を修正", () => editMeet(x))),
         open && members().map(m => h("div", { class: "row att" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), v => set(m, v)))));
     };
     const next = l.filter(x => x.date >= t0), past = l.filter(x => x.date < t0).reverse();
@@ -214,7 +214,7 @@
       memo = h("input", { type: "text", maxlength: 200, value: x?.memo || "", placeholder: "例：18:00 事務所" }), err = h("p", { class: "err", role: "alert" });
     const ask = () => open(h("h2", {}, "行事を削除しますか？"), h("p", {}, `「${x.title}」と、入っている返事がすべて消えます。元に戻せません。`),
       h("div", { class: "acts" }, btn("やめる", close), btn("削除する", () => { close(); save(() => Store.del("meetings", { id: [x.id] }), "行事を削除しました"); }, "danger")));
-    open(h("h2", {}, x ? "行事を直す" : "行事を追加"), field("行事の名前", t), field("日付", dt), field("時間・場所など（なくてもよい）", memo), err,
+    open(h("h2", {}, x ? "行事を修正" : "行事を追加"), field("行事の名前", t), field("日付", dt), field("時間・場所など（なくてもよい）", memo), err,
       h("div", { class: "acts" }, x && btn("削除", ask, "danger"), btn("閉じる", close), btn("保存", () => {
         const title = t.value.trim();
         if (!title || !dt.value) { err.textContent = "行事の名前と日付を入れてください"; return; }
@@ -227,14 +227,14 @@
   function notesView() {
     const list = (kind, title) => {
       const l = data.notes.filter(n => n.kind === kind).sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.sort - b.sort);
-      return h("section", { class: "card" }, h("h2", {}, title), l.map(n => h("div", { class: "row" }, n.date && h("span", { class: "dt" }, mdw(n.date)), h("span", { class: "t" }, n.text), btn("直す", () => editNote(kind, n)))),
+      return h("section", { class: "card" }, h("h2", {}, title), l.map(n => h("div", { class: "row" }, n.date && h("span", { class: "dt" }, mdw(n.date)), h("span", { class: "t" }, n.text), btn("修正", () => editNote(kind, n)))),
         !l.length && h("div", { class: "row muted" }, "まだありません"), h("div", { class: "row" }, btn("＋ 追加", () => editNote(kind), "main")));
     };
     return [h("div", { class: "wrap" }, list("sched", "予定"), list("notice", "連絡事項"))];
   }
   function editNote(kind, n) {
     const dt = h("input", { type: "date", value: n?.date || today() }), t = h("input", { type: "text", maxlength: 200, value: n?.text || "" }), err = h("p", { class: "err", role: "alert" });
-    open(h("h2", {}, `${kind === "sched" ? "予定" : "連絡事項"}を${n ? "直す" : "追加"}`), kind === "sched" && field("日付", dt), field("内容", t), err,
+    open(h("h2", {}, `${kind === "sched" ? "予定" : "連絡事項"}を${n ? "修正" : "追加"}`), kind === "sched" && field("日付", dt), field("内容", t), err,
       h("div", { class: "acts" }, n && btn("削除", () => { close(); save(() => Store.del("notes", { id: [n.id] }), "削除しました", () => save(() => Store.put("notes", [n]), "元に戻しました")); }, "danger"), btn("閉じる", close),
         btn("保存", () => {
           const text = t.value.trim();
@@ -250,21 +250,21 @@
     const ms = members(), ps = places();
     const ud = (l, i, t, n) => [btn("↑", () => swap(l, i, i - 1, t), null, { disabled: i === 0, "aria-label": `${n}を上へ` }), btn("↓", () => swap(l, i, i + 1, t), null, { disabled: i === l.length - 1, "aria-label": `${n}を下へ` })];
     return [h("div", { class: "wrap" },
-      h("section", { class: "card" }, h("h2", {}, "名前"), ms.map((m, i) => h("div", { class: "row" }, h("span", { class: "t" }, m.name), ud(ms, i, "members", m.name), btn("直す", () => editMember(m)))), h("div", { class: "row" }, btn("＋ 人を追加", () => editMember(), "main"))),
+      h("section", { class: "card" }, h("h2", {}, "名前"), ms.map((m, i) => h("div", { class: "row" }, h("span", { class: "t" }, m.name), ud(ms, i, "members", m.name), btn("修正", () => editMember(m)))), h("div", { class: "row" }, btn("＋ 人を追加", () => editMember(), "main"))),
       hidden.length ? h("section", { class: "card" }, h("h2", {}, "表に出していない人"), hidden.map(m => h("div", { class: "row" }, h("span", { class: "t" }, m.name), btn("表に戻す", () => save(() => Store.put("members", [{ ...m, active: true }]), "表に戻しました"))))) : null,
-      h("section", { class: "card" }, h("h2", {}, "行き先"), ps.map((p, i) => h("div", { class: "row" }, h("span", { class: "t" }, h("span", { class: "name", style: { ...paint(p.label), padding: "6px 12px" } }, p.label), p.memo ? `　${p.memo}` : ""), ud(ps, i, "places", p.label), btn("直す", () => editPlace(p)))), h("div", { class: "row" }, btn("＋ 行き先を追加", () => editPlace(), "main"))),
+      h("section", { class: "card" }, h("h2", {}, "行き先"), ps.map((p, i) => h("div", { class: "row" }, h("span", { class: "t" }, h("span", { class: "name", style: { ...paint(p.label), padding: "6px 12px" } }, p.label), p.memo ? `　${p.memo}` : ""), ud(ps, i, "places", p.label), btn("修正", () => editPlace(p)))), h("div", { class: "row" }, btn("＋ 行き先を追加", () => editPlace(), "main"))),
       Store.mode === "cloud" && btn("この端末からログアウト", () => { Store.logout(); data = null; loginView(); }))];
   }
   function editMember(m) {
     const t = h("input", { type: "text", maxlength: 20, value: m?.name || "" }), err = h("p", { class: "err", role: "alert" });
     const put = (r, msg, undo) => { close(); save(() => Store.put("members", [r]), msg, undo); };
-    open(h("h2", {}, m ? "名前を直す" : "人を追加"), field("名前", t), err, h("div", { class: "acts" },
+    open(h("h2", {}, m ? "名前を修正" : "人を追加"), field("名前", t), err, h("div", { class: "acts" },
       m && btn("表から外す", () => put({ ...m, active: false }, "表から外しました（予定は残っています）", () => save(() => Store.put("members", [m]), "元に戻しました")), "danger"), btn("閉じる", close),
       btn("保存", () => { const name = t.value.trim(); if (!name) { err.textContent = "名前を入れてください"; return; } put({ id: m?.id || uid(), name, sort: m?.sort ?? nextSort(data.members), active: true }, "保存しました"); }, "main")));
   }
   function editPlace(p) {
     const t = h("input", { type: "text", maxlength: 20, value: p?.label || "", disabled: !!p }), memo = h("input", { type: "text", maxlength: 60, value: p?.memo || "" }), c = h("input", { type: "color", value: p?.bg || "#D5E8D4" }), err = h("p", { class: "err", role: "alert" });
-    open(h("h2", {}, p ? "行き先を直す" : "行き先を追加"), field("予定表での表示", t), field("正式名・メモ", memo), h("label", { class: "c" }, "色", c), err, h("div", { class: "acts" },
+    open(h("h2", {}, p ? "行き先を修正" : "行き先を追加"), field("予定表での表示", t), field("正式名・メモ", memo), h("label", { class: "c" }, "色", c), err, h("div", { class: "acts" },
       p && btn("リストから外す", () => { close(); save(() => Store.del("places", { label: [p.label] }), "リストから外しました（入力済みの予定は残っています）", () => save(() => Store.put("places", [p]), "元に戻しました")); }, "danger"), btn("閉じる", close),
       btn("保存", () => {
         const label = t.value.trim();

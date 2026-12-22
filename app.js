@@ -145,7 +145,7 @@
   };
   function attView() {
     const sw = (k, t) => btn(t, () => { attMode = k; render(); if (k === "sum") load(); }, k === attMode ? "main" : null, { "aria-pressed": String(k === attMode) });
-    return [h("div", { class: "bar" }, sw("daily", "毎日の出勤"), sw("meet", "行事の参加"), sw("sum", "現場ごとの集計")), ...{ daily: dailyView, meet: meetView, sum: sumView }[attMode]()];
+    return [h("div", { class: "bar" }, sw("daily", "毎日の出勤"), sw("sum", "現場ごとの集計"), sw("meet", "行事の参加")), ...{ daily: dailyView, meet: meetView, sum: sumView }[attMode]()];
   }
   function dailyView() {
     const OPT = ["出勤", "休み", "遅刻", "早退"], mv = d => { day = d; load(); }, on = day;

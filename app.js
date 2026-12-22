@@ -78,7 +78,7 @@
   dlg.addEventListener("click", e => { if (e.target === dlg) close(); });
   function go(t) { tab = t; main.replaceChildren(); load(); }
   function render() {
-    $("tabs").replaceChildren(...[["day", "今日"], ["grid", "予定表"], ["att", "出欠"], ["notes", "連絡"], ["set", "設定"]].map(([k, t]) =>
+    $("tabs").replaceChildren(...[["grid", "予定表"], ["day", "今日"], ["att", "出欠"], ["notes", "連絡"], ["set", "設定"]].map(([k, t]) =>
       btn(t, () => { if (k === "day" || k === "att") day = today(); go(k); }, null, { "aria-current": k === tab ? "page" : null })));
     const w = main.querySelector(".gridwrap"), pos = w && [w.scrollLeft, w.scrollTop], top = main.scrollTop;
     main.replaceChildren(...{ day: dayView, grid: gridView, att: attView, notes: notesView, set: setView }[tab]());
@@ -246,7 +246,7 @@
         const t = total(g), open = openSite === v;
         return h("section", { class: "card" }, h("h3", { style: order.includes(v) ? paint(v) : { background: "#eceff3" } }, `${v}　出た人 のべ${num(came(t))}`), line(t),
           h("div", { class: "row" }, btn(open ? "閉じる" : "名前ごとに見る", () => { openSite = open ? null : v; render(); }, null, { "aria-expanded": String(open) })),
-          open && [...g].sort((a, b) => came(b[1]) - came(a[1]) || b[1].plan - a[1].plan).map(([name, c]) => h("div", { class: "row" }, h("b", { class: "t" }, name), h("span", {}, `出た日 ${num(came(c))}日`), h("span", { class: "muted" }, `予定 ${num(c.plan)}日`))));
+          open && [...g].sort((a, b) => came(b[1]) - came(a[1]) || b[1].plan - a[1].plan).map(([name, c]) => h("div", { class: "row" }, h("b", { class: "t" }, name), h("span", {}, `出た日 ${num(came(c))}日`))));
       }))];
   }
   function editExtra(e, site) {

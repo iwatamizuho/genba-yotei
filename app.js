@@ -36,7 +36,9 @@
   const val = (m, d) => data.entries.find(e => e.member_id === m && e.date === d)?.value || "";
   const listed = v => data.places.some(p => p.label === v);
   // 「A・B」のように現場をつないだ行き先なら [A, B] を返す。リストに1つの名前として登録された「A・B」は、AもBもリストにあるときだけ分ける
-  const pair = v => { const l = (v || "").split("・"); return l.length > 1 && l.every(x => x.trim()) && (!listed(v) || l.every(listed)) ? l : null; };
+  const pair = v => { const l = (v || "").split("・"); return l.length > 1 && new Set(l).size === l.length && l.every(x => x.trim()) && (!listed(v) || l.every(listed)) ? l : null; };
+  // 行き先を現場ごとに分ける。2現場の日は、それぞれの現場に0.5ずつ数える
+  const parts = v => pair(v) || [v], share = v => 1 / parts(v).length, num = x => String(Math.round(x * 10) / 10);
   const paint = v => { const p = data.places.find(x => x.label === v), two = pair(v); if (two?.length === 2) { const [a, b] = two.map(x => data.places.find(q => q.label === x)?.bg || "#fff"); return { background: `linear-gradient(90deg, ${a} 50%, ${b} 50%)`, color: "#000" }; } return p ? { background: p.bg, color: p.fg } : v ? { background: "#fff", color: "#000" } : {}; };
 
   function toast(msg, undo) {
@@ -140,10 +142,10 @@
       h("div", { class: "acts" }, btn("閉じる", close), btn("保存", () => { const v = t.value.trim(); close(); save(() => w(v), "行事を保存しました", () => save(() => w(old), "元に戻しました")); }, "main")));
   }
 
-  // その日の行き先ごとに人をまとめる。現場 → 休み → 予定なし の順
+  // その日の行き先ごとに人をまとめる。2現場の人は両方の現場に入れる。現場 → 休み → 予定なし の順
   function groups(d, sites = []) {
     const g = new Map(), order = places().map(p => p.label);
-    members().forEach(m => { const v = val(m.id, d); g.set(v, [...(g.get(v) || []), m]); });
+    members().forEach(m => parts(val(m.id, d)).forEach(v => g.set(v, [...(g.get(v) || []), m])));
     sites.forEach(v => g.has(v) || g.set(v, []));
     const rank = v => v === "" ? 1e4 : v === "休み" ? 9e3 : order.includes(v) ? order.indexOf(v) : 5e3;
     return [...g].sort((a, b) => rank(a[0]) - rank(b[0]));
@@ -157,8 +159,8 @@
       h("div", { class: "wrap" },
         (ev || ns.length) ? h("div", { class: "card" }, h("h2", {}, "この日の予定"), ev && h("div", { class: "row" }, ev), ns.map(n => h("div", { class: "row" }, h("span", { class: "t" }, n.text)))) : null,
         groups(day).map(([v, ms]) => h("section", { class: "card" },
-          h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "未入力"}　${ms.length}件`),
-          h("div", { class: "in" }, ms.map(m => btn(m.name, () => editEntry(m, day), "name"))))))];
+          h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "未入力"}　${num(ms.reduce((t, m) => t + share(val(m.id, day)), 0))}件`),
+          h("div", { class: "in" }, ms.map(m => btn(share(val(m.id, day)) < 1 ? `${m.name}（${num(share(val(m.id, day)))}）` : m.name, () => editEntry(m, day), "name"))))))];
   }
 
   // --- 出欠 ---
@@ -166,8 +168,10 @@
   // 選択ボタン。選んであるものをもう一度押すと未入力に戻る。
   const picks = (name, opts, cur, set) => h("div", { class: "picks", role: "group", "aria-label": name }, opts.map(o =>
     btn(o, () => set(o === cur ? "" : o), o === cur ? COLOR[o] : null, { "aria-pressed": String(o === cur), "aria-label": `${name} ${o}` })));
+  // l は [出欠, 数え方（1か0.5）] の並び
   const tally = (opts, l) => {
-    return h("div", { class: "row tally" }, [...opts.map(o => [o, l.filter(v => v === o).length]), ["未入力", l.filter(v => !v).length]].map(([t, n]) => h("span", {}, `${t} `, h("b", {}, String(n)))));
+    const n = o => num(l.reduce((t, [v, w]) => t + (v === o ? w : 0), 0));
+    return h("div", { class: "row tally" }, [...opts.map(o => [o, n(o)]), ["未入力", n("")]].map(([t, c]) => h("span", {}, `${t} `, h("b", {}, c))));
   };
   function attView() {
     const sw = (k, t) => btn(t, () => { attMode = k; render(); if (k === "sum") load(); }, k === attMode ? "main" : null, { "aria-pressed": String(k === attMode) });
@@ -182,30 +186,31 @@
     };
     // 「その他」に入れた人は、二重に数えないよう現場の一覧から外す
     const ex = [...data.extras].sort((a, b) => a.name.localeCompare(b.name, "ja")), moved = m => ex.some(e => e.name === m.name);
-    const gs = groups(day, ex.map(e => e.place).filter(Boolean)).map(([v, ms]) => [v, ms.filter(m => !moved(m)), v ? ex.filter(e => e.place === v) : []]).filter(([, ms, xs]) => ms.length + xs.length), here = members().filter(m => !moved(m));
+    const gs = groups(day, ex.flatMap(e => parts(e.place)).filter(Boolean)).map(([v, ms]) => [v, ms.filter(m => !moved(m)), v ? ex.filter(e => parts(e.place).includes(v)) : []]).filter(([, ms, xs]) => ms.length + xs.length), here = members().filter(m => !moved(m));
+    const w = m => share(val(m.id, day)), size = (ms, xs) => num([...ms.map(w), ...xs.map(e => share(e.place))].reduce((a, b) => a + b, 0));
+    // 2現場の人には、もう1つの現場を書いておく（出欠は1日に1つなので、どちらで押しても両方に出る）
+    const also = (place, v) => { const l = parts(place).filter(x => x !== v); return l.length > 0 && v && h("span", { class: "muted" }, `　${l.join("・")}も（${num(share(place))}ずつ）`); };
     const setEx = (e, v) => save(() => Store.put("extras", [{ ...e, status: v }]), `${e.name} ${md(on)}を${v ? `「${v}」にしました` : "未入力に戻しました"}`, () => save(() => Store.put("extras", [e]), "元に戻しました"));
-    const exRow = e => h("div", { class: "row att" }, h("span", { class: "t" }, h("b", {}, e.name), h("span", { class: "muted" }, "　その他")), picks(e.name, OPT, e.status, v => setEx(e, v)), btn("修正", () => editExtra(e), null, { "aria-label": `${e.name}を修正` }));
+    const exRow = (e, v) => h("div", { class: "row att" }, h("span", { class: "t" }, h("b", {}, e.name), h("span", { class: "muted" }, "　その他"), also(e.place, v)), picks(e.name, OPT, e.status, v => setEx(e, v)), btn("修正", () => editExtra(e), null, { "aria-label": `${e.name}を修正` }));
     return [h("div", { class: "bar" }, btn("◀ 前日", () => mv(add(day, -1))), h("span", { class: "period" }, `${mdw(day)}${day === today() ? " 今日" : ""}`), btn("翌日 ▶", () => mv(add(day, 1)))),
-      h("div", { class: "wrap" }, h("section", { class: "card" }, h("h2", {}, "全体"), tally(OPT, [...here.map(get), ...ex.map(e => e.status)])),
-        gs.map(([v, ms, xs]) => h("section", { class: "card" }, h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "予定なし"}　${ms.length + xs.length}件`), tally(OPT, [...ms.map(get), ...xs.map(e => e.status)]),
-          ms.map(m => h("div", { class: "row att" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), x => set(m, x)))), xs.map(exRow),
+      h("div", { class: "wrap" }, h("section", { class: "card" }, h("h2", {}, "全体"), tally(OPT, [...here.map(m => [get(m), 1]), ...ex.map(e => [e.status, 1])])),
+        gs.map(([v, ms, xs]) => h("section", { class: "card" }, h("h3", { style: v ? paint(v) : { background: "#eceff3" } }, `${v || "予定なし"}　${size(ms, xs)}件`), tally(OPT, [...ms.map(m => [get(m), w(m)]), ...xs.map(e => [e.status, share(e.place)])]),
+          ms.map(m => h("div", { class: "row att" }, h("span", { class: "t" }, h("b", {}, m.name), also(val(m.id, day), v)), picks(m.name, OPT, get(m), x => set(m, x)))), xs.map(e => exRow(e, v)),
           v && v !== "休み" && h("div", { class: "row" }, btn("＋ その他の人を入れる", () => editExtra(null, v), null, { "aria-label": `${v}にその他の人を入れる` })))),
-        h("section", { class: "card" }, h("h3", { style: { background: "#eceff3" } }, "上にない現場・現場が未定の人"), ex.filter(e => !e.place).map(exRow),
+        h("section", { class: "card" }, h("h3", { style: { background: "#eceff3" } }, "上にない現場・現場が未定の人"), ex.filter(e => !e.place).map(e => exRow(e, "")),
           h("div", { class: "row" }, btn("＋ 名前を入れる", () => editExtra(null, "")))))];
   }
   // 現場ごと・名前ごとに日数を数える。「その他」に入れた日は、元の予定ではなく入れた現場で数える。
   function report(r) {
     const zero = () => ({ plan: 0, 出勤: 0, 遅刻: 0, 早退: 0, 休み: 0, none: 0 });
     const t0 = today(), nm = new Map(data.members.map(m => [m.id, m.name])), sites = new Map(), all = zero();
-    // 「A・B」のように2つの現場を合わせた行き先は、AとBの両方に数える（全体の合計では1回だけ）
-    const parts = v => pair(v) || [v];
     const at = (site, name) => {
       if (!sites.has(site)) sites.set(site, new Map());
       const g = sites.get(site);
       if (!g.has(name)) g.set(name, zero());
       return g.get(name);
     };
-    const count = (site, name, k) => { parts(site).forEach(x => at(x, name)[k]++); all[k]++; };
+    const count = (site, name, k) => { parts(site).forEach(x => at(x, name)[k] += share(site)); all[k]++; };
     const key = (d, n) => `${d}|${n}`, moved = new Set(r.extras.map(e => key(e.date, e.name)));
     const st = new Map(r.attendance.map(x => [key(x.date, x.member_id), x.status]));
     r.entries.forEach(e => {
@@ -231,17 +236,17 @@
     const order = places().map(p => p.label), rank = v => order.includes(v) ? order.indexOf(v) : 999;
     const { sites, all } = report(data.rep), l = [...sites].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0], "ja"));
     const total = g => [...g.values()].reduce((t, c) => { for (const k in c) t[k] = (t[k] || 0) + c[k]; return t; }, {});
-    const line = c => h("div", { class: "row tally" }, [["予定", c.plan], ["出勤", c.出勤], ["遅刻", c.遅刻], ["早退", c.早退], ["休み", c.休み], ["未入力", c.none]].map(([t, v]) => h("span", {}, `${t} `, h("b", {}, String(v)))));
+    const line = c => h("div", { class: "row tally" }, [["予定", c.plan], ["出勤", c.出勤], ["遅刻", c.遅刻], ["早退", c.早退], ["休み", c.休み], ["未入力", c.none]].map(([t, v]) => h("span", {}, `${t} `, h("b", {}, num(v)))));
     const ds = [...data.rep.entries, ...data.rep.attendance, ...data.rep.extras].map(r => r.date).sort();
     const ymd = d => `${+d.slice(0, 4)}/${md(d)}`, period = ds.length ? `${ymd(ds[0])}～${ymd(ds.at(-1))}（先の予定も含みます）` : "";
-    return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "「のべ」は人数×日数です（1人が3日出たら3）。遅刻・早退も出た数に入れます。未入力は今日までの分です。1日に2つの現場へ行く予定は両方の現場に数え、全現場の合計では1回だけ数えます。"),
+    return [bar, h("div", { class: "wrap" }, h("p", { class: "muted" }, "「のべ」は人数×日数です（1人が3日出たら3）。遅刻・早退も出た数に入れます。未入力は今日までの分です。2つの現場へ行く日は、それぞれの現場に0.5ずつ数えます。"),
       !l.length && h("p", {}, sumAll ? "予定と出欠はまだありません。" : "この月の予定と出欠はまだありません。"),
-      l.length > 0 && h("section", { class: "card" }, h("h2", {}, `全現場の合計　出た人 のべ${came(all)}`), sumAll && h("div", { class: "row muted" }, period), line(all)),
+      l.length > 0 && h("section", { class: "card" }, h("h2", {}, `全現場の合計　出た人 のべ${num(came(all))}`), sumAll && h("div", { class: "row muted" }, period), line(all)),
       l.map(([v, g]) => {
         const t = total(g), open = openSite === v;
-        return h("section", { class: "card" }, h("h3", { style: order.includes(v) ? paint(v) : { background: "#eceff3" } }, `${v}　出た人 のべ${came(t)}`), line(t),
+        return h("section", { class: "card" }, h("h3", { style: order.includes(v) ? paint(v) : { background: "#eceff3" } }, `${v}　出た人 のべ${num(came(t))}`), line(t),
           h("div", { class: "row" }, btn(open ? "閉じる" : "名前ごとに見る", () => { openSite = open ? null : v; render(); }, null, { "aria-expanded": String(open) })),
-          open && [...g].sort((a, b) => came(b[1]) - came(a[1]) || b[1].plan - a[1].plan).map(([name, c]) => h("div", { class: "row" }, h("b", { class: "t" }, name), h("span", {}, `出た日 ${came(c)}日`), h("span", { class: "muted" }, `予定 ${c.plan}日`))));
+          open && [...g].sort((a, b) => came(b[1]) - came(a[1]) || b[1].plan - a[1].plan).map(([name, c]) => h("div", { class: "row" }, h("b", { class: "t" }, name), h("span", {}, `出た日 ${num(came(c))}日`), h("span", { class: "muted" }, `予定 ${num(c.plan)}日`))));
       }))];
   }
   function editExtra(e, site) {
@@ -265,7 +270,7 @@
         const old = get(m), w = a => a ? Store.put("rsvps", [{ meeting_id: x.id, member_id: m.id, answer: a }]) : Store.del("rsvps", { meeting_id: [x.id], member_id: [m.id] });
         save(() => w(v), `${m.name}を${v ? `「${v}」にしました` : "未入力に戻しました"}`, () => save(() => w(old), "元に戻しました"));
       };
-      return h("section", { class: "card" }, h("h2", {}, `${mdw(x.date)}　${x.title}`), x.memo && h("div", { class: "row" }, h("span", { class: "t" }, x.memo)), tally(OPT, members().map(get)),
+      return h("section", { class: "card" }, h("h2", {}, `${mdw(x.date)}　${x.title}`), x.memo && h("div", { class: "row" }, h("span", { class: "t" }, x.memo)), tally(OPT, members().map(m => [get(m), 1])),
         h("div", { class: "row" }, btn(open ? "閉じる" : "返事を見る・入れる", () => { openMeet = open ? null : x.id; render(); }, open ? null : "main", { "aria-expanded": String(open) }), btn("行事を修正", () => editMeet(x))),
         open && members().map(m => h("div", { class: "row att" }, h("b", { class: "t" }, m.name), picks(m.name, OPT, get(m), v => set(m, v)))));
     };

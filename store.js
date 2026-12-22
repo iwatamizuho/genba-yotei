@@ -1,0 +1,79 @@
+// データの読み書き。お試し（端末内）とクラウド（共有）を同じ形で扱う。
+(() => {
+  const cfg = window.YOTEI_CONFIG || {};
+  const PK = { members: ["id"], places: ["label"], entries: ["member_id", "date"], events: ["date"], notes: ["id"] };
+  const inRange = (r, a, b) => r.date >= a && r.date <= b;
+
+  // --- お試しモード ---
+  const LS = "yotei-demo-v1";
+  const local = {
+    mode: "local",
+    signedIn: () => true,
+    read() {
+      const s = localStorage.getItem(LS);
+      return s ? JSON.parse(s) : structuredClone(window.YOTEI_SEED || { members: [], places: [], entries: [], events: [], notes: [] });
+    },
+    async load(a, b) {
+      const d = this.read();
+      return { ...d, entries: d.entries.filter(r => inRange(r, a, b)), events: d.events.filter(r => inRange(r, a, b)) };
+    },
+    async put(t, rows) {
+      const d = this.read(), key = r => JSON.stringify(PK[t].map(k => r[k]));
+      const m = new Map(d[t].map(r => [key(r), r]));
+      rows.forEach(r => m.set(key(r), { ...m.get(key(r)), ...r }));
+      d[t] = [...m.values()];
+      localStorage.setItem(LS, JSON.stringify(d));
+    },
+    // where: {列名: [値, ...]}
+    async del(t, where) {
+      const d = this.read();
+      d[t] = d[t].filter(r => !Object.entries(where).every(([k, v]) => v.includes(r[k])));
+      localStorage.setItem(LS, JSON.stringify(d));
+    }
+  };
+
+  // --- 共有モード（Supabase） ---
+  const SK = "yotei-session";
+  let ses = null, refreshing = null;
+  try { ses = JSON.parse(localStorage.getItem(SK)); } catch { /* 壊れていたら未ログイン扱い */ }
+  const keep = s => { ses = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
+  async function token(grant, body) {
+    const r = await fetch(`${cfg.url}/auth/v1/token?grant_type=${grant}`, {
+      method: "POST", headers: { apikey: cfg.key, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) { const e = new Error("auth"); e.status = r.status; throw e; }
+    const j = await r.json();
+    keep({ a: j.access_token, r: j.refresh_token, x: Date.now() + j.expires_in * 1000 });
+  }
+  function refresh() {
+    return refreshing ||= token("refresh_token", { refresh_token: ses.r })
+      .catch(e => { if (e.status === 400 || e.status === 401 || e.status === 403) { keep(null); e.login = true; } throw e; })
+      .finally(() => { refreshing = null; });
+  }
+  async function api(path, opt = {}) {
+    if (!ses) { const e = new Error("login"); e.login = true; throw e; }
+    if (Date.now() > ses.x - 60000) await refresh();
+    const r = await fetch(`${cfg.url}/rest/v1/${path}`, { ...opt, cache: "no-store",
+      headers: { apikey: cfg.key, Authorization: `Bearer ${ses.a}`, "Content-Type": "application/json", ...opt.headers } });
+    if (r.status === 401) { keep(null); const e = new Error("login"); e.login = true; throw e; }
+    if (!r.ok) throw new Error(`保存先エラー ${r.status}`);
+    return r;
+  }
+  const cloud = {
+    mode: "cloud",
+    signedIn: () => !!ses,
+    login: pw => token("password", { email: cfg.loginEmail, password: pw }),
+    logout: () => keep(null),
+    async load(a, b) {
+      const g = p => api(p).then(r => r.json()), rng = `date=gte.${a}&date=lte.${b}`;
+      const [members, places, entries, events, notes] = await Promise.all([
+        g("members?select=*"), g("places?select=*"), g(`entries?select=member_id,date,value&${rng}`), g(`events?select=date,text&${rng}`), g("notes?select=*")]);
+      return { members, places, entries, events, notes };
+    },
+    put: (t, rows) => api(`${t}?on_conflict=${PK[t].join(",")}`, { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows) }),
+    del(t, where) {
+      const q = Object.entries(where).map(([k, v]) => `${k}=in.(${v.map(x => encodeURIComponent(`"${String(x).replace(/["\\]/g, "\\$&")}"`)).join(",")})`).join("&");
+      return api(`${t}?${q}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    }
+  };
+  window.Store = cfg.url ? cloud : local;
+})();
